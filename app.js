@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.2.6';
-import { demoPack } from './demo-pack.js?v=0.2.6';
+import { firebaseConfig } from './firebase-config.js?v=0.2.7';
+import { demoPack } from './demo-pack.js?v=0.2.7';
 
-const VERSION = '0.2.6';
+const VERSION = '0.2.7';
 const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
 const appEl = document.getElementById('app');
 const connPill = document.getElementById('connPill');
@@ -195,19 +195,41 @@ function winner() {
   return list.reduce((best, p) => (p.score > best.score ? p : best), list[0]);
 }
 
-function beep(freq = 880, ms = 220) {
+function beep(freq = 880, ms = 220, delayMs = 0, type = 'sine') {
   try {
     const ctx = beep.ctx || (beep.ctx = new (window.AudioContext || window.webkitAudioContext)());
     if (ctx.state === 'suspended') ctx.resume();
+    const start = ctx.currentTime + delayMs / 1000;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
+    osc.type = type;
     osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0.18, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + ms / 1000);
+    gain.gain.setValueAtTime(0.18, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + ms / 1000);
     osc.connect(gain).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + ms / 1000);
+    osc.start(start);
+    osc.stop(start + ms / 1000);
   } catch { /* звук не критичен, статус виден на экране */ }
+}
+
+// Эффект результата: верно — восходящие ноты, неверно — низкий зуммер.
+function playResultSound(correct) {
+  if (correct) {
+    beep(659, 160, 0);
+    beep(880, 160, 130);
+    beep(1319, 320, 260);
+  } else {
+    beep(233, 260, 0, 'sawtooth');
+    beep(174, 420, 200, 'sawtooth');
+  }
+}
+let lastResultTs = null;
+function playResultIfNeeded() {
+  const r = state?.lastResult;
+  if (r?.ts && r.ts !== lastResultTs) {
+    lastResultTs = r.ts;
+    if (Date.now() - r.ts < 15000) playResultSound(!!r.correct);
+  }
 }
 
 // Озвучка вопросов (TTS). Голос — русский, если устройство его отдаёт.
@@ -358,6 +380,7 @@ function newGameState(code) {
     final: null,
     message: 'Ожидание игроков',
     ttsDisplay: false,
+    lastResult: null,
     createdAt: Date.now()
   };
 }
@@ -505,6 +528,8 @@ function judge(correct) {
   const target = c.buzzedBy || c.assignedTo;
   if (!target) return;
   const p = state.players[target];
+  state.lastResult = { correct: !!correct, ts: Date.now() };
+  playResultSound(correct);
   if (correct) {
     p.score += c.price;
     closeQuestion(`${p.name}: +${c.price}`);
@@ -613,6 +638,8 @@ function hostAction(action, el) {
       const correct = el.dataset.correct === '1';
       if (state.final.judged[id] !== undefined) break;
       state.final.judged[id] = correct;
+      state.lastResult = { correct, ts: Date.now() };
+      playResultSound(correct);
       const bet = state.final.bets[id] || 0;
       state.players[id].score += correct ? bet : -bet;
       if (state.final.eligible.every((pid) => state.final.judged[pid] !== undefined)) {
@@ -929,6 +956,7 @@ async function startDisplay(code) {
   }
   transport.watchState(roomCode, (newState) => {
     state = normalizeState(newState);
+    playResultIfNeeded();
     speakCurrentIfNeeded();
     render();
   });
@@ -1070,6 +1098,7 @@ async function startPlayer(code, name) {
   }
   transport.watchState(roomCode, (newState) => {
     state = normalizeState(newState);
+    playResultIfNeeded();
     if (state?.current?.buzzedBy === playerId && lastBuzzedBy !== playerId) {
       navigator.vibrate?.([80, 40, 80]);
       beep(1174, 200);
