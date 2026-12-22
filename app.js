@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.4.5';
-import { demoPack } from './demo-pack.js?v=0.4.5';
+import { firebaseConfig } from './firebase-config.js?v=0.4.6';
+import { demoPack } from './demo-pack.js?v=0.4.6';
 
-const VERSION = '0.4.5';
+const VERSION = '0.4.6';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 const ROOM_IDLE_MS = 20 * 60 * 1000; // комната закрывается после 20 минут без активности
@@ -226,6 +226,7 @@ let currentMedia = null; // {key, image, audio} текущего вопроса 
 let hostSecrets = { auctionBets: {}, finalBets: {}, finalAnswers: {} };
 // Свои ставки/ответ игрок помнит локально: в общем состоянии их нет.
 let myLocal = { auctionBet: null, finalBet: null, finalAnswer: '' };
+let localLock = null; // {key, from, until} — таймер фальстарта по часам телефона игрока
 
 function safeMediaSrc(src, kind) {
   if (!src || typeof src !== 'string') return null;
@@ -1495,19 +1496,29 @@ function renderPlayer() {
         status = 'Ты уже отвечал неверно. Этот вопрос — для остальных.';
         main = buzzButton(false, 'Мимо');
       } else if (c.buzzOpen && c.early?.[playerId] && c.buzzOpenAt
-          && Date.now() < c.buzzOpenAt + EARLY_BUZZ_LOCK_MS) {
-        status = 'Фальстарт! Жди, пока кнопка зальётся зелёным…';
-        main = `<div class="buzz-wrap"><button class="buzz locking" disabled
-          data-lock-from="${c.buzzOpenAt}" data-lock-until="${c.buzzOpenAt + EARLY_BUZZ_LOCK_MS}">
-          <span class="lock-fill"></span>
-          <span class="lock-label">3.00</span>
-        </button></div>`;
+          && Date.now() < c.buzzOpenAt + EARLY_BUZZ_LOCK_MS + 5000) {
+        const key = `${c.round}-${c.themeIdx}-${c.qIdx}-${c.buzzOpenAt}`;
+        if (!localLock || localLock.key !== key) {
+          const now = Date.now();
+          localLock = { key, from: now, until: now + EARLY_BUZZ_LOCK_MS };
+        }
+        if (Date.now() < localLock.until) {
+          status = 'Фальстарт! Жди, пока кнопка зальётся зелёным…';
+          main = `<div class="buzz-wrap"><button class="buzz locking" disabled
+            data-lock-from="${localLock.from}" data-lock-until="${localLock.until}">
+            <span class="lock-fill"></span>
+            <span class="lock-label">3.00</span>
+          </button></div>`;
+        } else {
+          status = `${esc(c.theme)} · ${c.price}. Жми, если знаешь!`;
+          main = buzzButton(!buzzSent, buzzSent ? 'Нажато…' : 'ОТВЕЧАТЬ!', buzzSent ? '' : 'go');
+        }
       } else if (c.buzzOpen) {
         status = `${esc(c.theme)} · ${c.price}. Жми, если знаешь!`;
         main = buzzButton(!buzzSent, buzzSent ? 'Нажато…' : 'ОТВЕЧАТЬ!', buzzSent ? '' : 'go');
       } else if (c.early?.[playerId]) {
         status = 'Рано нажал! После открытия кнопок — блокировка 3 сек.';
-        main = buzzButton(false, 'Фальстарт');
+        main = `<div class="buzz-wrap"><button class="buzz early" disabled>Фальстарт!</button></div>`;
       } else {
         status = `${esc(c.theme)} · ${c.price}. Слушай вопрос… Рано нажмёшь — блокировка 3 сек.`;
         main = buzzButton(true, 'Жди…');
