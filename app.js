@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.3.3';
-import { demoPack } from './demo-pack.js?v=0.3.3';
+import { firebaseConfig } from './firebase-config.js?v=0.3.4';
+import { demoPack } from './demo-pack.js?v=0.3.4';
 
-const VERSION = '0.3.3';
+const VERSION = '0.3.4';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 function hostUnlocked() {
@@ -1419,6 +1419,8 @@ function renderPlayer() {
       <h3>Счёт</h3>
       ${scoresHtml(c?.buzzedBy || c?.assignedTo)}
     </div>
+    <div class="player-rules">🔴 красная — жди &nbsp;·&nbsp; 🟢 зелёная — жми!<br>
+    Рано нажал — блокировка 3 секунды. Верно: +цена, неверно: −цена.</div>
   </div>`;
 }
 

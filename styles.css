@@ -211,3 +211,6 @@ div.price-cell { display: flex; align-items: center; justify-content: center; }
   font-weight: 700; cursor: pointer; }
 .ed-preview { max-width: 100%; max-height: 260px; border-radius: 12px; align-self: flex-start; }
 .ed-audio { width: 100%; }
+
+.player-rules { text-align: center; color: #9db8ff; font-size: 14px; line-height: 1.5;
+  padding: 10px 8px 18px; }
