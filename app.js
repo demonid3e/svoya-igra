@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.2.2';
-import { demoPack } from './demo-pack.js?v=0.2.2';
+import { firebaseConfig } from './firebase-config.js?v=0.2.3';
+import { demoPack } from './demo-pack.js?v=0.2.3';
 
-const VERSION = '0.2.2';
+const VERSION = '0.2.3';
 const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
 const appEl = document.getElementById('app');
 const connPill = document.getElementById('connPill');
@@ -42,7 +42,7 @@ class FirebaseTransport {
       import(`https://www.gstatic.com/firebasejs/${V}/firebase-database.js`)
     ]);
     this.mods = dbMod;
-    const app = appMod.initializeApp(firebaseConfig);
+    const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(firebaseConfig);
     await authMod.signInAnonymously(authMod.getAuth(app));
     this.db = dbMod.getDatabase(app);
     dbMod.onValue(dbMod.ref(this.db, '.info/connected'), (snap) => {
@@ -50,7 +50,10 @@ class FirebaseTransport {
       else setConn('Firebase: нет соединения', 'bad');
     });
   }
-  ref(path) { return this.mods.ref(this.db, path); }
+  ref(path) {
+    if (!this.db || !this.mods) throw new Error('Firebase ещё не подключён, подожди секунду и попробуй ещё раз');
+    return this.mods.ref(this.db, path);
+  }
   async createRoom(code, state) {
     await this.mods.remove(this.ref(`rooms/${code}`));
     await this.mods.set(this.ref(`rooms/${code}/state`), state);
@@ -129,8 +132,9 @@ let transportReady = null;
 function ensureTransport() {
   if (!transportReady) {
     transportReady = transport.init().catch((err) => {
+      transportReady = null; // следующая попытка подключится заново
       showError('Не удалось подключиться: ' + err.message
-        + (firebaseReady ? ' Проверь конфиг Firebase и правила базы.' : ''));
+        + (firebaseReady ? ' Проверь интернет и попробуй ещё раз.' : ''));
       throw err;
     });
   }
@@ -152,6 +156,22 @@ const playerId = (() => {
   if (!id) { id = uid(); localStorage.setItem('si_player_id', id); }
   return id;
 })();
+
+// Firebase выкидывает пустые объекты: возвращаем их на месте при получении состояния.
+function normalizeState(st) {
+  if (!st) return st;
+  st.players = st.players || {};
+  st.used = st.used || {};
+  if (st.current) {
+    st.current.bets = st.current.bets || {};
+    st.current.excluded = st.current.excluded || {};
+  }
+  if (st.final) {
+    st.final.bets = st.final.bets || {};
+    st.final.answers = st.final.answers || {};
+  }
+  return st;
+}
 
 function playersList() {
   if (!state?.players) return [];
@@ -307,14 +327,22 @@ function newGameState(code) {
   };
 }
 
-async function save() {
+let saveChain = Promise.resolve();
+function save() {
   state.updatedAt = Date.now();
   render();
-  try {
-    await transport.writeState(roomCode, state);
-  } catch (err) {
-    showError('Не удалось сохранить состояние: ' + err.message);
-  }
+  const snapshot = JSON.parse(JSON.stringify(state));
+  const code = roomCode;
+  saveChain = saveChain.then(async () => {
+    try {
+      await ensureTransport();
+      await transport.writeState(code, snapshot);
+      clearError();
+    } catch (err) {
+      showError('Не удалось сохранить состояние: ' + err.message);
+    }
+  });
+  return saveChain;
 }
 
 async function startHost() {
@@ -323,10 +351,20 @@ async function startHost() {
   pack = loadPack();
   const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   roomCode = Array.from({ length: 6 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
-  state = newGameState(roomCode);
-  render();
-  await ensureTransport();
-  await transport.createRoom(roomCode, state);
+  state = null;
+  appEl.innerHTML = `<div class="home"><h1>Своя игра</h1>
+    <p class="sub">Создаём комнату ${esc(roomCode)}…</p></div>`;
+  try {
+    await ensureTransport();
+    state = newGameState(roomCode);
+    await transport.createRoom(roomCode, state);
+  } catch (err) {
+    mode = 'home';
+    state = null;
+    renderHome();
+    showError('Комната не создалась: ' + err.message + ' Нажми «Ведущий» ещё раз.');
+    return;
+  }
   transport.watchActions(roomCode, handleAction);
   render();
 }
@@ -606,7 +644,7 @@ function boardHtml(interactive) {
   const rows = [0, 1, 2, 3, 4].map((qIdx) => `
     <div class="board-row">
       ${state.themes.map((_, tIdx) => {
-        const used = state.used[cellKey(state.round, tIdx, qIdx)];
+        const used = state.used?.[cellKey(state.round, tIdx, qIdx)];
         const label = used ? '—' : priceFor(state.round, qIdx);
         return interactive
           ? `<button class="price-cell ${used ? 'used' : ''}" data-action="cell"
@@ -845,9 +883,16 @@ async function startDisplay(code) {
   roomCode = code.trim().toUpperCase();
   state = null;
   render();
-  await ensureTransport();
+  try {
+    await ensureTransport();
+  } catch (err) {
+    mode = 'home';
+    renderHome(roomCode, 'display');
+    showError('Не удалось подключиться: ' + err.message);
+    return;
+  }
   transport.watchState(roomCode, (newState) => {
-    state = newState;
+    state = normalizeState(newState);
     speakCurrentIfNeeded();
     render();
   });
@@ -978,9 +1023,16 @@ async function startPlayer(code, name) {
   localStorage.setItem('si_player_name', name);
   state = null;
   render();
-  await ensureTransport();
+  try {
+    await ensureTransport();
+  } catch (err) {
+    mode = 'home';
+    renderHome(roomCode, 'player');
+    showError('Не удалось подключиться: ' + err.message);
+    return;
+  }
   transport.watchState(roomCode, (newState) => {
-    state = newState;
+    state = normalizeState(newState);
     if (state?.current?.buzzedBy === playerId && lastBuzzedBy !== playerId) {
       navigator.vibrate?.([80, 40, 80]);
       beep(1174, 200);
@@ -994,6 +1046,7 @@ async function startPlayer(code, name) {
 
 async function playerAction(action, el) {
   try {
+    await ensureTransport();
     if (action === 'buzz') {
       if (buzzSent) return;
       buzzSent = true;
