@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.4.1';
-import { demoPack } from './demo-pack.js?v=0.4.1';
+import { firebaseConfig } from './firebase-config.js?v=0.4.2';
+import { demoPack } from './demo-pack.js?v=0.4.2';
 
-const VERSION = '0.4.1';
+const VERSION = '0.4.2';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 function hostUnlocked() {
@@ -1456,11 +1456,12 @@ function renderPlayer() {
         main = buzzButton(false, 'Мимо');
       } else if (c.buzzOpen && c.early?.[playerId] && c.buzzOpenAt
           && Date.now() < c.buzzOpenAt + EARLY_BUZZ_LOCK_MS) {
-        const left = Math.ceil((c.buzzOpenAt + EARLY_BUZZ_LOCK_MS - Date.now()) / 1000);
-        status = `Фальстарт! Блокировка ещё ${left} сек…`;
-        main = buzzButton(false, 'Штраф…');
-        setTimeout(() => { if (mode === 'player') render(); },
-          c.buzzOpenAt + EARLY_BUZZ_LOCK_MS - Date.now() + 60);
+        status = 'Фальстарт! Жди, пока кнопка зальётся зелёным…';
+        main = `<div class="buzz-wrap"><button class="buzz locking" disabled
+          data-lock-from="${c.buzzOpenAt}" data-lock-until="${c.buzzOpenAt + EARLY_BUZZ_LOCK_MS}">
+          <span class="lock-fill"></span>
+          <span class="lock-label">3.00</span>
+        </button></div>`;
       } else if (c.buzzOpen) {
         status = `${esc(c.theme)} · ${c.price}. Жми, если знаешь!`;
         main = buzzButton(!buzzSent, buzzSent ? 'Нажато…' : 'ОТВЕЧАТЬ!', buzzSent ? '' : 'go');
@@ -1646,6 +1647,32 @@ function applyTheme() {
   }
 }
 
+let lockTicker = null;
+function startLockTicker() {
+  clearInterval(lockTicker);
+  lockTicker = null;
+  const el = appEl.querySelector?.('.buzz.locking');
+  if (!el) return;
+  const from = Number(el.dataset.lockFrom);
+  const until = Number(el.dataset.lockUntil);
+  const fill = el.querySelector('.lock-fill');
+  const label = el.querySelector('.lock-label');
+  const tick = () => {
+    const now = Date.now();
+    const left = Math.max(0, until - now);
+    const done = Math.min(1, Math.max(0, (now - from) / (until - from)));
+    if (fill) fill.style.width = `${done * 100}%`;
+    if (label) label.textContent = (left / 1000).toFixed(2);
+    if (left <= 0) {
+      clearInterval(lockTicker);
+      lockTicker = null;
+      if (mode === 'player') render();
+    }
+  };
+  tick();
+  lockTicker = setInterval(tick, 30);
+}
+
 function render() {
   applyTheme();
   // Сохраняем играющий <audio>, чтобы музыка не перезапускалась на каждый рендер.
@@ -1660,6 +1687,7 @@ function render() {
       newAudio.replaceWith(oldAudio);
     }
   }
+  if (mode === 'player') startLockTicker();
 }
 
 appEl.addEventListener('click', (e) => {

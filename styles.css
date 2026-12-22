@@ -264,3 +264,9 @@ body.newyear .q-media img { border-color: #d9a514; }
   background:linear-gradient(180deg,#ffe066,#f5b301);
   box-shadow:0 6px 24px rgba(245,179,1,.45); }
 .btn-allow:active { transform:scale(.98); }
+
+.buzz.locking { position:relative; overflow:hidden; }
+.buzz .lock-fill { position:absolute; left:0; top:0; bottom:0; width:0%;
+  background:linear-gradient(90deg,#16a34a,#22c55e); }
+.buzz .lock-label { position:relative; z-index:1;
+  font-variant-numeric:tabular-nums; }
