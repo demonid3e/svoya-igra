@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.1.0';
-import { demoPack } from './demo-pack.js?v=0.1.0';
+import { firebaseConfig } from './firebase-config.js?v=0.1.1';
+import { demoPack } from './demo-pack.js?v=0.1.1';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
 const appEl = document.getElementById('app');
 const connPill = document.getElementById('connPill');
