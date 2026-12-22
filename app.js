@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.2.5';
-import { demoPack } from './demo-pack.js?v=0.2.5';
+import { firebaseConfig } from './firebase-config.js?v=0.2.6';
+import { demoPack } from './demo-pack.js?v=0.2.6';
 
-const VERSION = '0.2.5';
+const VERSION = '0.2.6';
 const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
 const appEl = document.getElementById('app');
 const connPill = document.getElementById('connPill');
@@ -231,19 +231,8 @@ function pickRussianVoice() {
       || ru[0];
   } catch { return null; }
 }
-const PITCH_OPTIONS = [
-  { value: '1', label: 'Обычная' },
-  { value: '0.85', label: 'Ниже' },
-  { value: '0.7', label: 'Мужская' },
-  { value: '0.55', label: 'Самая низкая' }
-];
-function voicePitch() {
-  const v = parseFloat(localStorage.getItem('si_voice_pitch') || '1');
-  return Number.isFinite(v) && v > 0 ? v : 1;
-}
 function voicePickerHtml() {
   const ru = russianVoices();
-  const pitch = String(voicePitch());
   let html = '';
   if (!ru.length) {
     html += `<div class="muted">Браузер не показывает список голосов (читает голосом по умолчанию).</div>
@@ -254,9 +243,6 @@ function voicePickerHtml() {
       + ru.map((v) => `<button class="${v.name === current ? 'btn-gold' : 'btn-blue'}"
           data-action="pick-voice" data-name="${esc(v.name)}">${v.name === current ? '✓ ' : ''}${esc(v.name)}</button>`).join('');
   }
-  html += '<div class="muted">Высота голоса:</div>'
-    + PITCH_OPTIONS.map((o) => `<button class="${o.value === pitch ? 'btn-gold' : 'btn-blue'}"
-        data-action="pick-pitch" data-pitch="${o.value}">${o.value === pitch ? '✓ ' : ''}${o.label}</button>`).join('');
   return html;
 }
 let voicePollTimer = null;
@@ -279,7 +265,6 @@ function speak(text) {
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'ru-RU';
     utter.rate = 0.95;
-    utter.pitch = voicePitch();
     const voice = pickRussianVoice();
     if (voice) utter.voice = voice;
     speechSynthesis.speak(utter);
@@ -1356,12 +1341,6 @@ appEl.addEventListener('click', (e) => {
   if (action === 'load-voices') {
     speak('Проверка звука.');
     pollVoices();
-    return;
-  }
-  if (action === 'pick-pitch') {
-    localStorage.setItem('si_voice_pitch', el.dataset.pitch || '1');
-    speak('Своя игра. Проверка звука. Вопрос за сто.');
-    render();
     return;
   }
   if (action === 'pick-voice') {
