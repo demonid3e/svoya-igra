@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.2.7';
-import { demoPack } from './demo-pack.js?v=0.2.7';
+import { firebaseConfig } from './firebase-config.js?v=0.3.0';
+import { demoPack } from './demo-pack.js?v=0.3.0';
 
-const VERSION = '0.2.7';
+const VERSION = '0.3.0';
 const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
 const appEl = document.getElementById('app');
 const connPill = document.getElementById('connPill');
@@ -77,6 +77,14 @@ class FirebaseTransport {
   async deleteAction(code, id) {
     try { await this.mods.remove(this.ref(`rooms/${code}/actions/${id}`)); } catch { /* уже удалено */ }
   }
+  async writeMedia(code, media) {
+    if (media) await this.mods.set(this.ref(`rooms/${code}/media`), media);
+    else await this.mods.remove(this.ref(`rooms/${code}/media`));
+  }
+  watchMedia(code, cb) {
+    this.mods.onValue(this.ref(`rooms/${code}/media`), (snap) => cb(snap.val()),
+      (err) => showError('Firebase: ' + err.message));
+  }
 }
 
 // Демо-режим без Firebase: синхронизация только между вкладками одного браузера.
@@ -125,6 +133,20 @@ class LocalTransport {
       .filter((a) => a.id !== id);
     localStorage.setItem(this.actionsKey(code), JSON.stringify(list));
   }
+  mediaKey(code) { return `si_room_${code}_media`; }
+  async writeMedia(code, media) {
+    if (media) localStorage.setItem(this.mediaKey(code), JSON.stringify(media));
+    else localStorage.removeItem(this.mediaKey(code));
+  }
+  watchMedia(code, cb) {
+    let last = '';
+    const tick = () => {
+      const raw = localStorage.getItem(this.mediaKey(code)) || '';
+      if (raw !== last) { last = raw; cb(raw ? JSON.parse(raw) : null); }
+    };
+    tick();
+    this.timers.push(setInterval(tick, 400));
+  }
 }
 
 const transport = firebaseReady ? new FirebaseTransport() : new LocalTransport();
@@ -150,6 +172,36 @@ let pack = null;             // пакет вопросов (только у в�
 let answerVisible = false;
 let buzzSent = false;
 let lastBuzzedBy = null;
+let currentMedia = null; // {key, image, audio} текущего вопроса (дисплей/игроки)
+
+function safeMediaSrc(src, kind) {
+  if (!src || typeof src !== 'string') return null;
+  if (src.startsWith(`data:${kind}/`) || src.startsWith('https://')) return src;
+  return null;
+}
+function mediaHtml(item) {
+  if (!item) return '';
+  const img = safeMediaSrc(item.image, 'image');
+  const audio = safeMediaSrc(item.audio, 'audio');
+  if (!img && !audio) return '';
+  return `<div class="q-media">
+    ${img ? `<img src="${esc(img)}" alt="">` : ''}
+    ${audio ? `<audio controls autoplay src="${esc(audio)}"></audio>` : ''}
+  </div>`;
+}
+function publishMedia(item) {
+  const key = Date.now();
+  const image = safeMediaSrc(item?.image, 'image');
+  const audio = safeMediaSrc(item?.audio, 'audio');
+  ensureTransport()
+    .then(() => transport.writeMedia(roomCode,
+      (image || audio) ? { key, image: image || null, audio: audio || null } : null))
+    .catch((err) => showError('Медиа вопроса не отправилось: ' + err.message));
+  return key;
+}
+function clearMedia() {
+  ensureTransport().then(() => transport.writeMedia(roomCode, null)).catch(() => {});
+}
 
 const playerId = (() => {
   let id = localStorage.getItem('si_player_id');
@@ -505,7 +557,8 @@ function openCell(tIdx, qIdx) {
     assignedTo: null,
     excluded: {},
     bets: {},
-    deadline: null
+    deadline: null,
+    mediaKey: publishMedia(q)
   };
   state.phase = q.type === 'cat' ? 'cat' : q.type === 'auction' ? 'auction' : 'question';
   state.message = '';
@@ -517,6 +570,7 @@ function openCell(tIdx, qIdx) {
 
 function closeQuestion(message) {
   state.current = null;
+  clearMedia();
   state.phase = 'board';
   state.message = message || (boardComplete() ? 'Раунд закончен' : '');
   save();
@@ -626,6 +680,7 @@ function hostAction(action, el) {
     case 'final-question': {
       const f = pack.final[state.final.selected];
       state.final.question = f.q;
+      state.final.mediaKey = publishMedia(f);
       state.final.deadline = Date.now() + 60000;
       answerVisible = false;
       state.phase = 'finalQuestion';
@@ -778,6 +833,7 @@ function renderHost() {
               ? `<button class="btn-blue" data-action="next-round">Пропустить к раунду ${state.round + 1}</button>` : ''}
             ${state.phase === 'board' && !boardComplete() && state.round >= state.roundsTotal
               ? '<button class="btn-blue" data-action="start-final">Пропустить к финалу</button>' : ''}
+            <a class="btn-blue" href="editor.html" style="text-align:center;text-decoration:none;padding:13px;border-radius:12px;font-weight:700">✏️ Редактор вопросов</a>
             <button class="btn-blue" data-action="import-pack">Импорт пакета вопросов (JSON)</button>
             <button class="btn-blue" data-action="export-template">Скачать текущий пакет</button>
             <button class="btn-blue" data-action="use-demo">Вернуть демо-пакет</button>
@@ -867,6 +923,7 @@ function hostQuestionHtml() {
       ${c.deadline ? `<span class="q-timer" data-deadline="${c.deadline}"></span>` : ''}
     </div>
     <div class="q-text">${showText ? esc(c.question) : '🐱'}</div>
+    ${showText ? mediaHtml(currentQuestion()) : ''}
     <div class="q-status">${status}</div>
     <div class="q-answer">
       ${answerVisible ? 'Ответ: ' + esc(answer) : ''}
@@ -898,7 +955,7 @@ function hostFinalHtml() {
       <div class="q-controls"><button class="btn-gold" data-action="final-question">Показать вопрос</button></div>`;
   } else if (state.phase === 'finalQuestion') {
     const answered = Object.keys(f.answers);
-    body = `<div class="q-text">${esc(f.question)}</div>`;
+    body = `<div class="q-text">${esc(f.question)}</div>` + mediaHtml(pack.final[f.selected]);
     controls = `<div class="q-status">Ответили: ${answered.length} из ${f.eligible.length}</div>
       <div class="q-answer">${answerVisible ? 'Ответ: ' + esc(pack.final[f.selected].a) : ''}
         <button class="ghost" data-action="toggle-answer">${answerVisible ? 'Скрыть ответ' : 'Показать ответ (только ведущему)'}</button></div>
@@ -954,6 +1011,7 @@ async function startDisplay(code) {
     showError('Не удалось подключиться: ' + err.message);
     return;
   }
+  transport.watchMedia(roomCode, (media) => { currentMedia = media; render(); });
   transport.watchState(roomCode, (newState) => {
     state = normalizeState(newState);
     playResultIfNeeded();
@@ -1037,6 +1095,7 @@ function displayQuestionHtml() {
       ${c.deadline ? `<span class="q-timer" data-deadline="${c.deadline}"></span>` : ''}
     </div>
     <div class="q-text">${state.phase === 'cat' ? '🐱' : esc(c.question)}</div>
+    ${state.phase !== 'cat' && currentMedia?.key === c.mediaKey ? mediaHtml(currentMedia) : ''}
     <div class="q-status">${status}</div>
     <div class="bet-list">${scoresHtml(c.buzzedBy || c.assignedTo)}</div>
   </div>`;
@@ -1056,8 +1115,9 @@ function displayFinalHtml() {
     body = `<div class="q-text">Тема финала: ${esc(f.themes[f.selected])}</div>
     <div class="q-status">Делайте ставки с телефонов</div>`;
   } else if (state.phase === 'finalQuestion') {
-    body = `<div class="q-text">${esc(f.question)}</div>
-    <div class="q-status">Пишите ответы с телефонов · ответили ${Object.keys(f.answers).length} из ${f.eligible.length}</div>`;
+    body = `<div class="q-text">${esc(f.question)}</div>`
+      + (currentMedia?.key === f.mediaKey ? mediaHtml(currentMedia) : '')
+      + `<div class="q-status">Пишите ответы с телефонов · ответили ${Object.keys(f.answers).length} из ${f.eligible.length}</div>`;
   } else {
     const rows = f.eligible.map((pid) => `<div class="final-answer-row">
         <span class="fa-name">${esc(playerName(pid))}</span>
@@ -1096,6 +1156,7 @@ async function startPlayer(code, name) {
     showError('Не удалось подключиться: ' + err.message);
     return;
   }
+  transport.watchMedia(roomCode, (media) => { currentMedia = media; });
   transport.watchState(roomCode, (newState) => {
     state = normalizeState(newState);
     playResultIfNeeded();
@@ -1314,6 +1375,7 @@ function renderHome(prefillRoom = '', prefillMode = 'player') {
       <button class="big-choice" data-action="go-host">Ведущий<small>мой телефон, создаёт комнату</small></button>
       <button class="big-choice" data-action="go-display">Дисплей<small>планшет, только табло</small></button>
       <button class="big-choice" data-action="go-player">Я игрок<small>телефон-кнопка</small></button>
+      <a class="big-choice" href="editor.html" style="text-decoration:none">✏️ Редактор вопросов<small>свой сет: картинки и музыка</small></a>
     </div>
     <form class="join-form" id="joinForm" data-mode="${prefillMode}" ${prefillRoom ? '' : 'hidden'}>
       <label id="nameLabel" ${prefillMode === 'display' ? 'hidden' : ''}>Твоё имя
