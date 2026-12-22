@@ -134,17 +134,21 @@ input:focus { outline: 2px solid #ffd34d; }
 .player-top .pscore { font-size: 26px; font-weight: 900; color: #ffd34d; }
 .player-status { text-align: center; font-size: 21px; color: #cfe0ff; min-height: 2.6em; display: flex; align-items: center; justify-content: center; }
 .player-status .who { color: #ffd34d; font-weight: 900; }
-.buzz-wrap { flex: 1; display: flex; align-items: center; justify-content: center; }
+.buzz-wrap { flex: 1; display: flex; align-items: stretch; justify-content: center; width: 100%; padding: 6px 2px; }
 .buzz {
-  width: min(78vw, 360px); aspect-ratio: 1; border-radius: 50%;
-  font-size: clamp(30px, 9vw, 46px); font-weight: 900; color: #fff;
-  background: radial-gradient(circle at 35% 30%, #ff8a7a, #c0392b 60%, #7d1a10);
+  width: 100%; min-height: 52dvh; border-radius: 30px;
+  font-size: clamp(42px, 13vw, 76px); font-weight: 900; color: #fff;
+  background: radial-gradient(circle at 50% 28%, #ff8a7a, #c0392b 58%, #7d1a10);
   border: 8px solid #5e130b; box-shadow: 0 18px 40px rgba(0,0,0,.55);
   touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none;
 }
+.buzz.go {
+  background: radial-gradient(circle at 50% 28%, #8bf0a8, #1e9e4a 58%, #0f5a28);
+  border-color: #0a3d1c;
+}
 .buzz:active:not(:disabled) { transform: scale(.96); }
-.buzz:disabled { background: radial-gradient(circle at 35% 30%, #5a6a96, #33406b 60%, #1c2747); border-color: #141d38; opacity: 1; color: #aebfe8; }
-.buzz.won { background: radial-gradient(circle at 35% 30%, #7be495, #1e7d46 60%, #0f4a28); border-color: #0a331b; color: #fff; }
+.buzz:disabled { background: radial-gradient(circle at 50% 28%, #a8483c, #7d2418 58%, #4d130b); border-color: #380d07; opacity: 1; color: #f3c9c2; }
+.buzz.won { background: radial-gradient(circle at 50% 28%, #ffe27a, #d9a514 58%, #8a6408); border-color: #5e4405; color: #fff; }
 .player .scores { max-width: 520px; width: 100%; margin: 0 auto; }
 .player-form { display: flex; flex-direction: column; gap: 12px; max-width: 520px; width: 100%; margin: 0 auto; }
 .player-form label { color: #cfe0ff; display: flex; flex-direction: column; gap: 6px; }

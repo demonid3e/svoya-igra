@@ -1,14 +1,14 @@
-const CACHE_NAME = 'svoya-igra-v0.3.2';
+const CACHE_NAME = 'svoya-igra-v0.3.3';
 const SHELL = [
   './',
   './index.html',
-  './styles.css?v=0.3.2',
-  './app.js?v=0.3.2',
-  './firebase-config.js?v=0.3.2',
-  './demo-pack.js?v=0.3.2',
-  './manifest.json?v=0.3.2',
+  './styles.css?v=0.3.3',
+  './app.js?v=0.3.3',
+  './firebase-config.js?v=0.3.3',
+  './demo-pack.js?v=0.3.3',
+  './manifest.json?v=0.3.3',
   './editor.html',
-  './editor.js?v=0.3.2',
+  './editor.js?v=0.3.3',
   './icon.svg',
   './icon-192.png',
   './icon-512.png'

@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.3.2';
-import { demoPack } from './demo-pack.js?v=0.3.2';
+import { firebaseConfig } from './firebase-config.js?v=0.3.3';
+import { demoPack } from './demo-pack.js?v=0.3.3';
 
-const VERSION = '0.3.2';
+const VERSION = '0.3.3';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 function hostUnlocked() {
@@ -1306,7 +1306,7 @@ function renderPlayer() {
           c.buzzOpenAt + EARLY_BUZZ_LOCK_MS - Date.now() + 60);
       } else if (c.buzzOpen) {
         status = `${esc(c.theme)} · ${c.price}. Жми, если знаешь!`;
-        main = buzzButton(!buzzSent, buzzSent ? 'Нажато…' : 'ОТВЕЧАТЬ!');
+        main = buzzButton(!buzzSent, buzzSent ? 'Нажато…' : 'ОТВЕЧАТЬ!', buzzSent ? '' : 'go');
       } else if (c.early?.[playerId]) {
         status = 'Рано нажал! После открытия кнопок — блокировка 3 сек.';
         main = buzzButton(false, 'Фальстарт');
