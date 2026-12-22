@@ -257,3 +257,10 @@ body.newyear .final-theme { background: linear-gradient(180deg, #7d1a10, #4d0f08
 body.newyear .btn-blue { background: #14532d; border-color: #2e7d4f; }
 body.newyear .player-row { border-bottom-color: #1d4d30; }
 body.newyear .q-media img { border-color: #d9a514; }
+
+.btn-allow { display:block; width:100%; max-width:640px; margin:18px auto 6px;
+  padding:26px 20px; font-size:clamp(26px,6vw,38px); font-weight:800;
+  border:none; border-radius:18px; cursor:pointer; color:#1a1200;
+  background:linear-gradient(180deg,#ffe066,#f5b301);
+  box-shadow:0 6px 24px rgba(245,179,1,.45); }
+.btn-allow:active { transform:scale(.98); }

@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.4.0';
-import { demoPack } from './demo-pack.js?v=0.4.0';
+import { firebaseConfig } from './firebase-config.js?v=0.4.1';
+import { demoPack } from './demo-pack.js?v=0.4.1';
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 function hostUnlocked() {
@@ -1080,7 +1080,6 @@ function hostQuestionHtml() {
     status = (c.buzzOpen ? 'Кнопки открыты — кто первый?' : 'Прочитай вопрос, затем открой кнопки')
       + (earlyNames.length ? `<br>Фальстарт: ${esc(earlyNames.join(', '))} — блокировка 3 сек` : '');
     controls = `<div class="q-controls">
-      ${c.buzzOpen ? '' : '<button class="btn-gold" data-action="allow-buzz">Можно отвечать!</button>'}
       <button class="btn-red" data-action="skip">Никто / пропустить</button></div>`;
   } else if (state.phase === 'buzzed' || state.phase === 'assigned') {
     const who = c.buzzedBy || c.assignedTo;
@@ -1101,6 +1100,8 @@ function hostQuestionHtml() {
     </div>
     <div class="q-text">${showText ? esc(c.question) : '🐱'}</div>
     ${showText ? mediaHtml(currentQuestion()) : ''}
+    ${state.phase === 'question' && !c.buzzOpen
+      ? '<button class="btn-allow" data-action="allow-buzz">Можно отвечать!</button>' : ''}
     <div class="q-status">${status}</div>
     <div class="q-answer">
       ${answerVisible ? 'Ответ: ' + esc(answer) : ''}
