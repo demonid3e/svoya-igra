@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.4.7';
-import { demoPack } from './demo-pack.js?v=0.4.7';
+import { firebaseConfig } from './firebase-config.js?v=0.4.8';
+import { demoPack } from './demo-pack.js?v=0.4.8';
 
-const VERSION = '0.4.7';
+const VERSION = '0.4.8';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 const ROOM_IDLE_MS = 20 * 60 * 1000; // комната закрывается после 20 минут без активности
@@ -283,7 +283,10 @@ function normalizeState(st) {
     st.final.betBy = st.final.betBy || [];
     st.final.answeredBy = st.final.answeredBy || [];
   }
-  if (st.current) st.current.betBy = st.current.betBy || [];
+  if (st.current) {
+    st.current.betBy = st.current.betBy || [];
+    st.current.reactions = st.current.reactions || {};
+  }
   return st;
 }
 
@@ -431,6 +434,15 @@ setInterval(() => {
   });
 }, 250);
 
+function reactionHtml(c) {
+  if (!c?.reactions) return '';
+  const entries = Object.entries(c.reactions)
+    .filter(([, ms]) => ms !== null && ms !== undefined)
+    .sort((a, b) => a[1] - b[1]);
+  if (!entries.length) return '';
+  return `<div class="reactions">${entries.map(([pid, ms]) =>
+    `<span class="reaction ${pid === c.buzzedBy ? 'first' : ''}">${esc(playerName(pid))} · ${ms} мс</span>`).join('')}</div>`;
+}
 function scoresHtml(highlightId) {
   const list = playersList();
   if (!list.length) return '<p class="hint">Пока никого нет. Игроки заходят по QR-коду или коду комнаты.</p>';
@@ -646,9 +658,17 @@ function handleAction(id, action) {
         && !(c.early?.[pid] && c.buzzOpenAt && Date.now() < c.buzzOpenAt + EARLY_BUZZ_LOCK_MS)) {
       c.buzzedBy = pid;
       c.buzzOpen = false;
+      c.reactionMs = c.buzzOpenAt ? Date.now() - c.buzzOpenAt : null;
+      c.reactions = c.reactions || {};
+      c.reactions[pid] = c.reactionMs;
       c.deadline = Date.now() + 30000;
       state.phase = 'buzzed';
       beep(880, 260);
+      changed = true;
+    } else if (state.phase === 'buzzed' && c?.buzzOpenAt && !c.excluded?.[pid]
+        && c.reactions && c.reactions[pid] === undefined) {
+      // Остальные тоже нажимают: фиксируем их время реакции для табло.
+      c.reactions[pid] = Date.now() - c.buzzOpenAt;
       changed = true;
     }
   } else if (action.type === 'auctionBet' && state.players[pid] && state.phase === 'auction') {
@@ -780,6 +800,8 @@ function judge(correct) {
   state.phase = 'question';
   c.buzzOpen = true;
   c.buzzOpenAt = Date.now();
+  c.reactionMs = null;
+  c.reactions = {};
   c.early = {};
   c.deadline = Date.now() + 20000;
   save();
@@ -1120,7 +1142,8 @@ function hostQuestionHtml() {
       <button class="btn-red" data-action="skip">Никто / пропустить</button></div>`;
   } else if (state.phase === 'buzzed' || state.phase === 'assigned') {
     const who = c.buzzedBy || c.assignedTo;
-    status = `Отвечает: <span class="who">${esc(playerName(who))}</span>`;
+    status = `Отвечает: <span class="who">${esc(playerName(who))}</span>`
+      + (c.reactionMs != null ? ` · ⚡ ${c.reactionMs} мс` : '') + reactionHtml(c);
     controls = `<div class="q-controls">
       <button class="btn-green" data-action="judge-correct">Верно (+${c.price})</button>
       <button class="btn-red" data-action="judge-wrong">Неверно (−${c.price})</button>
@@ -1319,7 +1342,8 @@ function displayQuestionHtml() {
       + (earlyNames.length ? `<br>Фальстарт: ${esc(earlyNames.join(', '))} — блокировка 3 сек` : '');
   } else {
     const who = c.buzzedBy || c.assignedTo;
-    status = `Отвечает: <span class="who">${esc(playerName(who))}</span>`;
+    status = `Отвечает: <span class="who">${esc(playerName(who))}</span>`
+      + (c.reactionMs != null ? ` · ⚡ ${c.reactionMs} мс` : '') + reactionHtml(c);
   }
   return `
   <div class="overlay">
@@ -1527,11 +1551,13 @@ function renderPlayer() {
     }
     case 'buzzed':
       if (c.buzzedBy === playerId) {
-        status = 'Ты первый! Отвечай вслух.';
+        status = 'Ты первый! Отвечай вслух.'
+          + (c.reactionMs != null ? ` ⚡ ${c.reactionMs} мс` : '') + reactionHtml(c);
         main = buzzButton(false, 'Твой ход!', 'won');
       } else {
-        status = `Отвечает: <span class="who">${esc(playerName(c.buzzedBy))}</span>`;
-        main = buzzButton(false, 'Опоздал');
+        status = `Отвечает: <span class="who">${esc(playerName(c.buzzedBy))}</span>`
+          + (c.reactionMs != null ? ` · ⚡ ${c.reactionMs} мс` : '') + reactionHtml(c);
+        main = buzzButton(true, 'Опоздал');
       }
       break;
     case 'cat':
