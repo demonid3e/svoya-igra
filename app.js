@@ -1,7 +1,40 @@
-import { firebaseConfig } from './firebase-config.js?v=0.3.0';
-import { demoPack } from './demo-pack.js?v=0.3.0';
+import { firebaseConfig } from './firebase-config.js?v=0.3.1';
+import { demoPack } from './demo-pack.js?v=0.3.1';
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
+const HOST_PASSWORD = 'admin';
+function hostUnlocked() {
+  try { return sessionStorage.getItem('si_host_unlocked') === '1'; } catch { return false; }
+}
+function renderHostPassword() {
+  mode = 'home';
+  appEl.innerHTML = `
+  <div class="home">
+    <h1>Ведущий</h1>
+    <p class="sub">Введи пароль ведущего, чтобы создать комнату и видеть вопросы с ответами.</p>
+    <form class="join-form" id="hostPassForm">
+      <label>Пароль
+        <input id="hostPassInput" type="password" autocomplete="current-password" required>
+      </label>
+      <button class="btn-gold" type="submit" style="padding:14px;font-weight:800">Войти</button>
+      <button class="btn-blue" type="button" data-action="go-home" style="padding:12px;font-weight:700">Назад</button>
+    </form>
+  </div>`;
+  document.getElementById('hostPassForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const value = document.getElementById('hostPassInput')?.value || '';
+    if (value !== HOST_PASSWORD) {
+      showError('Неверный пароль');
+      const input = document.getElementById('hostPassInput');
+      if (input) { input.value = ''; input.focus(); }
+      return;
+    }
+    clearError();
+    try { sessionStorage.setItem('si_host_unlocked', '1'); } catch { /* без сессии спросим ещё раз */ }
+    startHost();
+  });
+  document.getElementById('hostPassInput')?.focus();
+}
 const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
 const appEl = document.getElementById('app');
 const connPill = document.getElementById('connPill');
@@ -1412,7 +1445,12 @@ appEl.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el || el.disabled) return;
   const action = el.dataset.action;
-  if (action === 'go-host') { startHost(); return; }
+  if (action === 'go-home') { renderHome(); return; }
+  if (action === 'go-host') {
+    if (hostUnlocked()) startHost();
+    else renderHostPassword();
+    return;
+  }
   if (action === 'go-player' || action === 'go-display') {
     const form = document.getElementById('joinForm');
     if (form) {

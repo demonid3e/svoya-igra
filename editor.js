@@ -1,4 +1,4 @@
-import { demoPack } from './demo-pack.js?v=0.3.0';
+import { demoPack } from './demo-pack.js?v=0.3.1';
 
 const appEl = document.getElementById('editorApp');
 const errorBar = document.getElementById('errorBar');
@@ -265,7 +265,39 @@ appEl.addEventListener('change', async (e) => {
       pack = imported;
       activeRound = 0;
       autosave();
-      render();
+      function editorUnlocked() {
+  try { return sessionStorage.getItem('si_host_unlocked') === '1'; } catch { return false; }
+}
+if (editorUnlocked()) {
+  render();
+} else {
+  appEl.innerHTML = `
+  <div class="home">
+    <h1>Редактор вопросов</h1>
+    <p class="sub">Введи пароль ведущего, чтобы видеть и менять вопросы с ответами.</p>
+    <form class="join-form" id="editorPassForm">
+      <label>Пароль
+        <input id="editorPassInput" type="password" autocomplete="current-password" required>
+      </label>
+      <button class="btn-gold" type="submit" style="padding:14px;font-weight:800">Войти</button>
+      <a class="btn-blue" href="./" style="text-align:center;text-decoration:none;padding:12px;border-radius:12px;font-weight:700">Назад к игре</a>
+    </form>
+  </div>`;
+  document.getElementById('editorPassForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const value = document.getElementById('editorPassInput')?.value || '';
+    if (value !== 'admin') {
+      showError('Неверный пароль');
+      const input = document.getElementById('editorPassInput');
+      if (input) { input.value = ''; input.focus(); }
+      return;
+    }
+    clearError();
+    try { sessionStorage.setItem('si_host_unlocked', '1'); } catch { /* спросим ещё раз */ }
+    render();
+  });
+  document.getElementById('editorPassInput')?.focus();
+}
     } catch (err) {
       showError('Импорт не удался: ' + err.message);
     }
