@@ -5,13 +5,17 @@ for a New Year party. A tablet works as the shared display with the board,
 questions and scores; the host runs the game from their own phone, where the
 answers and all controls live; three players join from their phones and use
 them as buzzers — the first to press answers. Includes the "cat in the bag",
-auction questions and a final round with bets and written answers.
+auction questions and a final round with bets and written answers. Optional
+text-to-speech reads questions aloud on the tablet and/or the host's phone
+(host Settings).
 
 **RU:** Домашняя версия телеигры «Своя игра» для новогоднего вечера. Планшет —
 общий дисплей с табло, вопросами и счетами; ведущий руководит игрой со своего
 телефона, где ответы и все кнопки управления; трое игроков заходят со своих
 телефонов и используют их как кнопки — кто первый нажал, тот и отвечает.
 Есть «кот в мешке», вопросы-аукционы и финал со ставками и письменными ответами.
+Опциональная озвучка читает вопросы вслух на планшете и/или телефоне ведущего
+(Настройки у ведущего).
 
 Live / Сайт: https://demonid3e.github.io/svoya-igra/
 

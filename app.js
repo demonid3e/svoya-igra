@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.2.0';
-import { demoPack } from './demo-pack.js?v=0.2.0';
+import { firebaseConfig } from './firebase-config.js?v=0.2.1';
+import { demoPack } from './demo-pack.js?v=0.2.1';
 
-const VERSION = '0.2.0';
+const VERSION = '0.2.1';
 const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
 const appEl = document.getElementById('app');
 const connPill = document.getElementById('connPill');
@@ -190,6 +190,35 @@ function beep(freq = 880, ms = 220) {
   } catch { /* звук не критичен, статус виден на экране */ }
 }
 
+// Озвучка вопросов (TTS). Голос — русский, если устройство его отдаёт.
+function speak(text) {
+  try {
+    if (!('speechSynthesis' in window) || !text) return false;
+    speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'ru-RU';
+    utter.rate = 0.95;
+    const voice = speechSynthesis.getVoices().find((v) => v.lang?.toLowerCase().startsWith('ru'));
+    if (voice) utter.voice = voice;
+    speechSynthesis.speak(utter);
+    return true;
+  } catch { return false; }
+}
+let lastSpokenKey = null;
+function speakCurrentIfNeeded() {
+  if (!state?.ttsDisplay) return;
+  const c = state.current;
+  let key = null; let text = null;
+  if (c && state.phase === 'cat') { key = `cat-${c.round}-${c.themeIdx}-${c.qIdx}`; text = 'Кот в мешке!'; }
+  else if (c && ['question', 'buzzed', 'auction', 'assigned'].includes(state.phase)) {
+    key = `q-${c.round}-${c.themeIdx}-${c.qIdx}`; text = `${c.theme}. ${c.price}. ${c.question}`;
+  } else if (state.phase === 'finalQuestion' && state.final?.question) {
+    key = 'final'; text = state.final.question;
+  }
+  if (key && key !== lastSpokenKey) { lastSpokenKey = key; speak(text); }
+  if (!key) lastSpokenKey = null;
+}
+
 // Таймер на экране: только отображение, состояние не пишет.
 setInterval(() => {
   document.querySelectorAll('[data-deadline]').forEach((el) => {
@@ -261,6 +290,7 @@ function newGameState(code) {
     current: null,
     final: null,
     message: 'Ожидание игроков',
+    ttsDisplay: false,
     createdAt: Date.now()
   };
 }
@@ -370,6 +400,9 @@ function openCell(tIdx, qIdx) {
   };
   state.phase = q.type === 'cat' ? 'cat' : q.type === 'auction' ? 'auction' : 'question';
   state.message = '';
+  if (localStorage.getItem('si_tts_host') === '1') {
+    speak(q.type === 'cat' ? 'Кот в мешке!' : `${theme.name}. ${state.current.price}. ${q.q}`);
+  }
   save();
 }
 
@@ -448,6 +481,7 @@ function hostAction(action, el) {
       state.current.assignedTo = id;
       state.current.deadline = Date.now() + 30000;
       state.phase = 'assigned';
+      if (localStorage.getItem('si_tts_host') === '1') speak(state.current.question);
       save(); break;
     case 'auction-start': {
       const bets = Object.entries(state.current.bets);
@@ -484,6 +518,7 @@ function hostAction(action, el) {
       state.final.deadline = Date.now() + 60000;
       answerVisible = false;
       state.phase = 'finalQuestion';
+      if (localStorage.getItem('si_tts_host') === '1') speak(f.q);
       save(); break;
     }
     case 'final-reveal':
@@ -502,8 +537,10 @@ function hostAction(action, el) {
     case 'reset-game': {
       const players = state.players;
       Object.values(players).forEach((p) => { p.score = 0; });
+      const keepTts = state.ttsDisplay;
       state = newGameState(roomCode);
       state.players = players;
+      state.ttsDisplay = keepTts;
       state.phase = 'board';
       save(); break;
     }
@@ -515,6 +552,19 @@ function hostAction(action, el) {
         .catch(() => showError('Не удалось скопировать. Ссылка: ' + url));
       break;
     }
+    case 'toggle-tts-display':
+      state.ttsDisplay = !state.ttsDisplay;
+      save(); break;
+    case 'toggle-tts-host': {
+      const on = localStorage.getItem('si_tts_host') === '1';
+      localStorage.setItem('si_tts_host', on ? '0' : '1');
+      render(); break;
+    }
+    case 'tts-test':
+      if (!speak('Своя игра. Проверка звука. Вопрос за сто.')) {
+        showError('На этом устройстве озвучка недоступна');
+      }
+      break;
     case 'import-pack': document.getElementById('packFile')?.click(); break;
     case 'use-demo':
       localStorage.removeItem('si_pack');
@@ -591,6 +641,18 @@ function renderHost() {
           </div>
         </div>
         <div class="panel">
+          <h3>Настройки</h3>
+          <div class="stack">
+            <button class="${state.ttsDisplay ? 'btn-gold' : 'btn-blue'}" data-action="toggle-tts-display">
+              🔊 Озвучивать вопросы на планшете: ${state.ttsDisplay ? 'вкл' : 'выкл'}</button>
+            <button class="${localStorage.getItem('si_tts_host') === '1' ? 'btn-gold' : 'btn-blue'}" data-action="toggle-tts-host">
+              🔊 Озвучивать на моём телефоне: ${localStorage.getItem('si_tts_host') === '1' ? 'вкл' : 'выкл'}</button>
+            <button class="btn-blue" data-action="tts-test">Проверить звук на этом устройстве</button>
+          </div>
+          <p class="hint" style="margin-top:10px">Вопрос озвучивается при открытии ячейки.
+          На планшете звук может потребовать одного касания экрана после входа в дисплей.</p>
+        </div>
+        <div class="panel">
           <h3>Ведущий</h3>
           <div class="stack">
             ${state.phase === 'lobby' ? '<button class="btn-gold" data-action="start-board">Начать игру</button>' : ''}
@@ -637,8 +699,10 @@ function renderHost() {
       localStorage.setItem('si_pack', JSON.stringify(parsed));
       pack = parsed;
       const players = state.players;
+      const keepTts = state.ttsDisplay;
       state = newGameState(roomCode);
       state.players = players;
+      state.ttsDisplay = keepTts;
       clearError();
       save();
     } catch (err) {
@@ -771,6 +835,7 @@ async function startDisplay(code) {
   await ensureTransport();
   transport.watchState(roomCode, (newState) => {
     state = newState;
+    speakCurrentIfNeeded();
     render();
   });
 }
@@ -806,6 +871,9 @@ function renderDisplay() {
           <div class="room-code">${esc(roomCode)}</div>
           <div id="qr"></div>
           <p class="hint" style="text-align:center">Сканируй QR, введи имя — и ты в игре</p>
+          <div class="stack" style="margin-top:10px">
+            <button class="btn-blue" data-action="tts-test">🔊 Проверить звук</button>
+          </div>
         </div>` : ''}
       </div>
     </div>
@@ -1168,6 +1236,9 @@ appEl.addEventListener('click', (e) => {
     return;
   }
   if (mode === 'host') hostAction(action, el);
+  else if (mode === 'display' && action === 'tts-test') {
+    if (!speak('Своя игра. Проверка звука.')) showError('На этом устройстве озвучка недоступна');
+  }
   else if (mode === 'player') playerAction(action, el);
 });
 
