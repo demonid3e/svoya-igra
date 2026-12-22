@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.2.4';
-import { demoPack } from './demo-pack.js?v=0.2.4';
+import { firebaseConfig } from './firebase-config.js?v=0.2.5';
+import { demoPack } from './demo-pack.js?v=0.2.5';
 
-const VERSION = '0.2.4';
+const VERSION = '0.2.5';
 const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
 const appEl = document.getElementById('app');
 const connPill = document.getElementById('connPill');
@@ -231,13 +231,46 @@ function pickRussianVoice() {
       || ru[0];
   } catch { return null; }
 }
+const PITCH_OPTIONS = [
+  { value: '1', label: 'Обычная' },
+  { value: '0.85', label: 'Ниже' },
+  { value: '0.7', label: 'Мужская' },
+  { value: '0.55', label: 'Самая низкая' }
+];
+function voicePitch() {
+  const v = parseFloat(localStorage.getItem('si_voice_pitch') || '1');
+  return Number.isFinite(v) && v > 0 ? v : 1;
+}
 function voicePickerHtml() {
   const ru = russianVoices();
-  if (!ru.length) return '<div class="muted">Русские голоса на этом устройстве не найдены</div>';
-  const current = pickRussianVoice()?.name;
-  return '<div class="muted">Голос на этом устройстве (нажми, чтобы послушать и выбрать):</div>'
-    + ru.map((v) => `<button class="${v.name === current ? 'btn-gold' : 'btn-blue'}"
-        data-action="pick-voice" data-name="${esc(v.name)}">${v.name === current ? '✓ ' : ''}${esc(v.name)}</button>`).join('');
+  const pitch = String(voicePitch());
+  let html = '';
+  if (!ru.length) {
+    html += `<div class="muted">Браузер не показывает список голосов (читает голосом по умолчанию).</div>
+      <button class="btn-blue" data-action="load-voices">Загрузить список голосов</button>`;
+  } else {
+    const current = pickRussianVoice()?.name;
+    html += '<div class="muted">Голос на этом устройстве (нажми, чтобы послушать и выбрать):</div>'
+      + ru.map((v) => `<button class="${v.name === current ? 'btn-gold' : 'btn-blue'}"
+          data-action="pick-voice" data-name="${esc(v.name)}">${v.name === current ? '✓ ' : ''}${esc(v.name)}</button>`).join('');
+  }
+  html += '<div class="muted">Высота голоса:</div>'
+    + PITCH_OPTIONS.map((o) => `<button class="${o.value === pitch ? 'btn-gold' : 'btn-blue'}"
+        data-action="pick-pitch" data-pitch="${o.value}">${o.value === pitch ? '✓ ' : ''}${o.label}</button>`).join('');
+  return html;
+}
+let voicePollTimer = null;
+function pollVoices() {
+  if (voicePollTimer) return;
+  let tries = 0;
+  voicePollTimer = setInterval(() => {
+    tries += 1;
+    if (russianVoices().length || tries >= 15) {
+      clearInterval(voicePollTimer);
+      voicePollTimer = null;
+      if (mode === 'host' || mode === 'display') render();
+    }
+  }, 400);
 }
 function speak(text) {
   try {
@@ -246,6 +279,7 @@ function speak(text) {
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'ru-RU';
     utter.rate = 0.95;
+    utter.pitch = voicePitch();
     const voice = pickRussianVoice();
     if (voice) utter.voice = voice;
     speechSynthesis.speak(utter);
@@ -382,6 +416,7 @@ async function startHost() {
     return;
   }
   transport.watchActions(roomCode, handleAction);
+  pollVoices();
   render();
 }
 
@@ -1316,6 +1351,17 @@ appEl.addEventListener('click', (e) => {
       if (submit) submit.textContent = formMode === 'display' ? 'Подключить дисплей' : 'Войти в игру';
       (formMode === 'display' ? document.getElementById('roomInput') : nameInput)?.focus();
     }
+    return;
+  }
+  if (action === 'load-voices') {
+    speak('Проверка звука.');
+    pollVoices();
+    return;
+  }
+  if (action === 'pick-pitch') {
+    localStorage.setItem('si_voice_pitch', el.dataset.pitch || '1');
+    speak('Своя игра. Проверка звука. Вопрос за сто.');
+    render();
     return;
   }
   if (action === 'pick-voice') {
