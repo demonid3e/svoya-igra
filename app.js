@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.1.1';
-import { demoPack } from './demo-pack.js?v=0.1.1';
+import { firebaseConfig } from './firebase-config.js?v=0.2.0';
+import { demoPack } from './demo-pack.js?v=0.2.0';
 
-const VERSION = '0.1.1';
+const VERSION = '0.2.0';
 const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
 const appEl = document.getElementById('app');
 const connPill = document.getElementById('connPill');
@@ -28,7 +28,8 @@ function setConn(text, cls) {
 
 /* ================= transport ================= */
 
-const firebaseReady = firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith('YOUR_')
+const forceDemo = new URLSearchParams(location.search).has('demo');
+const firebaseReady = !forceDemo && firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith('YOUR_')
   && /firebasedatabase\.app|firebaseio\.com/.test(firebaseConfig.databaseURL || '');
 
 class FirebaseTransport {
@@ -506,8 +507,9 @@ function hostAction(action, el) {
       state.phase = 'board';
       save(); break;
     }
-    case 'copy-link': {
-      const url = joinUrl();
+    case 'copy-link':
+    case 'copy-display-link': {
+      const url = action === 'copy-display-link' ? displayUrl() : joinUrl();
       navigator.clipboard?.writeText(url)
         .then(() => { el.textContent = 'Ссылка скопирована'; })
         .catch(() => showError('Не удалось скопировать. Ссылка: ' + url));
@@ -534,34 +536,43 @@ function hostAction(action, el) {
 function joinUrl() {
   return `${location.origin}${location.pathname}?mode=player&room=${roomCode}`;
 }
+function displayUrl() {
+  return `${location.origin}${location.pathname}?mode=display&room=${roomCode}`;
+}
+
+function boardHtml(interactive) {
+  const rows = [0, 1, 2, 3, 4].map((qIdx) => `
+    <div class="board-row">
+      ${state.themes.map((_, tIdx) => {
+        const used = state.used[cellKey(state.round, tIdx, qIdx)];
+        const label = used ? '—' : priceFor(state.round, qIdx);
+        return interactive
+          ? `<button class="price-cell ${used ? 'used' : ''}" data-action="cell"
+              data-t="${tIdx}" data-q="${qIdx}" ${used ? 'disabled' : ''}>${label}</button>`
+          : `<div class="price-cell ${used ? 'used' : ''}">${label}</div>`;
+      }).join('')}
+    </div>`).join('');
+  return `<div class="board">
+    <div class="board-row">${state.themes.map((t) => `<div class="theme-cell">${esc(t)}</div>`).join('')}</div>
+    ${rows}
+  </div>`;
+}
 
 function renderHost() {
   const list = playersList();
   const inQuestion = ['question', 'buzzed', 'cat', 'auction', 'assigned'].includes(state.phase);
   const inFinal = state.phase.startsWith('final') || state.phase === 'finished';
 
-  const boardRows = [0, 1, 2, 3, 4].map((qIdx) => `
-    <div class="board-row">
-      ${state.themes.map((_, tIdx) => {
-        const used = state.used[cellKey(state.round, tIdx, qIdx)];
-        return `<button class="price-cell ${used ? 'used' : ''}" data-action="cell"
-          data-t="${tIdx}" data-q="${qIdx}" ${used ? 'disabled' : ''}>
-          ${used ? '—' : priceFor(state.round, qIdx)}</button>`;
-      }).join('')}
-    </div>`).join('');
 
   appEl.innerHTML = `
   <div class="host">
     <div class="host-top">
-      <span class="title">Своя игра</span>
+      <span class="title">Ведущий</span>
       <span class="meta">Раунд ${state.round} из ${state.roundsTotal} · ${esc(state.packName)} · комната ${esc(roomCode)}</span>
       ${state.message ? `<span class="meta">${esc(state.message)}</span>` : ''}
     </div>
     <div class="host-main">
-      <div class="board">
-        <div class="board-row">${state.themes.map((t) => `<div class="theme-cell">${esc(t)}</div>`).join('')}</div>
-        ${boardRows}
-      </div>
+      ${boardHtml(true)}
       <div class="side">
         <div class="panel">
           <h3>Игроки</h3>
@@ -572,8 +583,11 @@ function renderHost() {
           <div class="room-code">${esc(roomCode)}</div>
           <div id="qr"></div>
           <div class="join-url">${esc(joinUrl())}</div>
+          <p class="hint">Планшет: открой сайт, выбери «Дисплей» и введи код комнаты.
+          Игроки сканируют QR с планшета.</p>
           <div class="stack" style="margin-top:10px">
-            <button class="btn-blue" data-action="copy-link">Скопировать ссылку для игроков</button>
+            <button class="btn-blue" data-action="copy-display-link">Ссылка для планшета-дисплея</button>
+            <button class="btn-blue" data-action="copy-link">Ссылка для игроков</button>
           </div>
         </div>
         <div class="panel">
@@ -742,6 +756,135 @@ function hostFinalHtml() {
     </div>
     ${body}
     ${controls}
+  </div>`;
+}
+
+
+/* ================= display (tablet, read-only) ================= */
+
+async function startDisplay(code) {
+  clearError();
+  mode = 'display';
+  roomCode = code.trim().toUpperCase();
+  state = null;
+  render();
+  await ensureTransport();
+  transport.watchState(roomCode, (newState) => {
+    state = newState;
+    render();
+  });
+}
+
+function renderDisplay() {
+  if (!state) {
+    appEl.innerHTML = `<div class="home">
+      <h1>Своя игра</h1>
+      <p class="sub">Подключаемся к комнате ${esc(roomCode)}…<br>
+      Если экран не меняется, проверь код на телефоне ведущего.</p>
+    </div>`;
+    return;
+  }
+  const inQuestion = ['question', 'buzzed', 'cat', 'auction', 'assigned'].includes(state.phase);
+  const inFinal = state.phase.startsWith('final') || state.phase === 'finished';
+
+  appEl.innerHTML = `
+  <div class="host">
+    <div class="host-top">
+      <span class="title">Своя игра</span>
+      <span class="meta">Раунд ${state.round} из ${state.roundsTotal}</span>
+      ${state.message ? `<span class="meta">${esc(state.message)}</span>` : ''}
+    </div>
+    <div class="host-main">
+      ${boardHtml(false)}
+      <div class="side">
+        <div class="panel">
+          <h3>Игроки</h3>
+          ${scoresHtml(state.current?.buzzedBy || state.current?.assignedTo)}
+        </div>
+        ${state.phase === 'lobby' ? `<div class="panel">
+          <h3>Вход для игроков</h3>
+          <div class="room-code">${esc(roomCode)}</div>
+          <div id="qr"></div>
+          <p class="hint" style="text-align:center">Сканируй QR, введи имя — и ты в игре</p>
+        </div>` : ''}
+      </div>
+    </div>
+  </div>
+  ${inQuestion ? displayQuestionHtml() : ''}
+  ${inFinal ? displayFinalHtml() : ''}`;
+
+  const qrEl = document.getElementById('qr');
+  if (qrEl && window.QRCode) {
+    try {
+      new window.QRCode(qrEl, { text: joinUrl(), width: 220, height: 220, correctLevel: window.QRCode.CorrectLevel.M });
+    } catch { qrEl.innerHTML = '<p class="hint">QR не построился — введи код комнаты вручную.</p>'; }
+  } else if (qrEl) {
+    qrEl.innerHTML = '<p class="hint">QR недоступен — введи код комнаты вручную.</p>';
+  }
+}
+
+function displayQuestionHtml() {
+  const c = state.current;
+  let status = '';
+  if (state.phase === 'cat') status = '🐱 Кот в мешке! Кому достанется вопрос?';
+  else if (state.phase === 'auction') {
+    const made = Object.keys(c.bets || {});
+    status = made.length
+      ? 'Ставки сделали: ' + made.map((pid) => esc(playerName(pid))).join(', ')
+      : 'Вопрос-аукцион: делайте ставки с телефонов';
+  } else if (state.phase === 'question') {
+    status = c.buzzOpen ? 'Кнопки открыты — кто первый?' : 'Слушайте вопрос…';
+  } else {
+    const who = c.buzzedBy || c.assignedTo;
+    status = `Отвечает: <span class="who">${esc(playerName(who))}</span>`;
+  }
+  return `
+  <div class="overlay">
+    <div class="q-head">
+      <span class="q-theme">${esc(c.theme)}${c.type === 'cat' ? ' · кот в мешке' : c.type === 'auction' ? ' · аукцион' : ''}</span>
+      <span class="q-price">${c.price}</span>
+      ${c.deadline ? `<span class="q-timer" data-deadline="${c.deadline}"></span>` : ''}
+    </div>
+    <div class="q-text">${state.phase === 'cat' ? '🐱' : esc(c.question)}</div>
+    <div class="q-status">${status}</div>
+    <div class="bet-list">${scoresHtml(c.buzzedBy || c.assignedTo)}</div>
+  </div>`;
+}
+
+function displayFinalHtml() {
+  const f = state.final;
+  if (!f) return '';
+  let body = '';
+  if (state.phase === 'finalThemes') {
+    body = `<div class="final-themes">${f.themes.map((t, i) => {
+      const gone = !f.remaining.includes(i);
+      return `<div class="final-theme ${gone ? 'gone' : ''}">${esc(t)}</div>`;
+    }).join('')}</div>
+    <div class="q-status">Убирайте темы по очереди</div>`;
+  } else if (state.phase === 'finalBet') {
+    body = `<div class="q-text">Тема финала: ${esc(f.themes[f.selected])}</div>
+    <div class="q-status">Делайте ставки с телефонов</div>`;
+  } else if (state.phase === 'finalQuestion') {
+    body = `<div class="q-text">${esc(f.question)}</div>
+    <div class="q-status">Пишите ответы с телефонов · ответили ${Object.keys(f.answers).length} из ${f.eligible.length}</div>`;
+  } else {
+    const rows = f.eligible.map((pid) => `<div class="final-answer-row">
+        <span class="fa-name">${esc(playerName(pid))}</span>
+        <span class="fa-text">«${esc(f.answers[pid] || '—')}» · ставка ${f.bets[pid] || 0}</span>
+        <span>${f.judged[pid] === undefined ? '' : f.judged[pid] ? '✅' : '❌'}</span>
+      </div>`).join('');
+    body = `<div class="bet-list">${rows}
+      <div style="margin-top:18px">${scoresHtml()}</div>
+      ${state.phase === 'finished' && winner() ? `<div class="winner">🏆 ${esc(winner().name)} — ${winner().score}</div>` : ''}
+    </div>`;
+  }
+  return `
+  <div class="overlay">
+    <div class="q-head">
+      <span class="q-theme">Финальный раунд</span>
+      ${f.deadline && state.phase === 'finalQuestion' ? `<span class="q-timer" data-deadline="${f.deadline}"></span>` : ''}
+    </div>
+    ${body}
   </div>`;
 }
 
@@ -960,19 +1103,20 @@ function renderPlayer() {
 
 /* ================= home / render / events ================= */
 
-function renderHome(prefillRoom = '') {
+function renderHome(prefillRoom = '', prefillMode = 'player') {
   const savedName = localStorage.getItem('si_player_name') || '';
   appEl.innerHTML = `
   <div class="home">
     <h1>Своя игра</h1>
-    <p class="sub">Планшет — экран и табло, телефоны — кнопки игроков.
+    <p class="sub">Планшет — дисплей с табло, телефон ведущего — пульт, телефоны игроков — кнопки.
     ${firebaseReady ? '' : '<br><b>Firebase ещё не настроен:</b> сейчас демо-режим одного браузера (вкладки).'}</p>
     <div class="choices">
-      <button class="big-choice" data-action="go-host">Экран игры<small>планшет ведущего</small></button>
+      <button class="big-choice" data-action="go-host">Ведущий<small>мой телефон, создаёт комнату</small></button>
+      <button class="big-choice" data-action="go-display">Дисплей<small>планшет, только табло</small></button>
       <button class="big-choice" data-action="go-player">Я игрок<small>телефон-кнопка</small></button>
     </div>
-    <form class="join-form" id="joinForm" ${prefillRoom ? '' : 'hidden'}>
-      <label>Твоё имя
+    <form class="join-form" id="joinForm" data-mode="${prefillMode}" ${prefillRoom ? '' : 'hidden'}>
+      <label id="nameLabel" ${prefillMode === 'display' ? 'hidden' : ''}>Твоё имя
         <input id="nameInput" type="text" autocomplete="name" maxlength="24"
           value="${esc(savedName)}" placeholder="Имя" required>
       </label>
@@ -981,20 +1125,24 @@ function renderHome(prefillRoom = '') {
           value="${esc(prefillRoom)}" placeholder="Например, K7M2PX" required
           style="text-transform:uppercase">
       </label>
-      <button class="primary" type="submit">Войти в игру</button>
+      <button class="primary" type="submit" id="joinSubmit">${prefillMode === 'display' ? 'Подключить дисплей' : 'Войти в игру'}</button>
     </form>
   </div>`;
 
   document.getElementById('joinForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    const formMode = e.currentTarget.dataset.mode || 'player';
     const name = document.getElementById('nameInput').value.trim();
     const code = document.getElementById('roomInput').value.trim();
-    if (name && code) startPlayer(code, name);
+    if (!code) return;
+    if (formMode === 'display') startDisplay(code);
+    else if (name) startPlayer(code, name);
   });
 }
 
 function render() {
   if (mode === 'host' && state) renderHost();
+  else if (mode === 'display') renderDisplay();
   else if (mode === 'player') renderPlayer();
 }
 
@@ -1003,9 +1151,20 @@ appEl.addEventListener('click', (e) => {
   if (!el || el.disabled) return;
   const action = el.dataset.action;
   if (action === 'go-host') { startHost(); return; }
-  if (action === 'go-player') {
+  if (action === 'go-player' || action === 'go-display') {
     const form = document.getElementById('joinForm');
-    if (form) { form.hidden = false; document.getElementById('nameInput')?.focus(); }
+    if (form) {
+      const formMode = action === 'go-display' ? 'display' : 'player';
+      form.dataset.mode = formMode;
+      form.hidden = false;
+      const nameLabel = document.getElementById('nameLabel');
+      const nameInput = document.getElementById('nameInput');
+      if (nameLabel) nameLabel.hidden = formMode === 'display';
+      if (nameInput) nameInput.required = formMode !== 'display';
+      const submit = document.getElementById('joinSubmit');
+      if (submit) submit.textContent = formMode === 'display' ? 'Подключить дисплей' : 'Войти в игру';
+      (formMode === 'display' ? document.getElementById('roomInput') : nameInput)?.focus();
+    }
     return;
   }
   if (mode === 'host') hostAction(action, el);
@@ -1027,8 +1186,8 @@ if ('serviceWorker' in navigator) {
 }
 
 const params = new URLSearchParams(location.search);
-if (params.get('mode') === 'player') {
-  renderHome((params.get('room') || '').toUpperCase());
+if (params.get('mode') === 'player' || params.get('mode') === 'display') {
+  renderHome((params.get('room') || '').toUpperCase(), params.get('mode'));
   setConn(firebaseReady ? 'Firebase: готов к подключению' : 'Демо-режим: один браузер', firebaseReady ? '' : 'bad');
 } else {
   renderHome();

@@ -149,3 +149,24 @@ input:focus { outline: 2px solid #ffd34d; }
 .player-form { display: flex; flex-direction: column; gap: 12px; max-width: 520px; width: 100%; margin: 0 auto; }
 .player-form label { color: #cfe0ff; display: flex; flex-direction: column; gap: 6px; }
 .winner { text-align: center; font-size: clamp(30px, 7vw, 52px); font-weight: 900; color: #ffd34d; padding: 30px 10px; }
+
+/* ---------- display + host phone ---------- */
+div.price-cell { display: flex; align-items: center; justify-content: center; }
+.final-theme {
+  background: linear-gradient(180deg, #2749b8, #162f7d); border: 2px solid #4a6fe0; color: #fff;
+  padding: 18px; font-size: 24px; font-weight: 800; text-transform: uppercase;
+  text-align: center; border-radius: 12px;
+}
+.final-theme.gone { opacity: .28; text-decoration: line-through; }
+@media (max-width: 700px) {
+  .host { padding: 10px; }
+  .host-top { padding-right: 130px; }
+  .host-top .title { font-size: 21px; }
+  .board { gap: 5px; }
+  .board-row { gap: 5px; }
+  .theme-cell { font-size: 11px; padding: 6px 2px; border-radius: 8px; }
+  .price-cell { min-height: 46px; font-size: 17px; border-radius: 8px; }
+  .q-controls button { min-width: 140px; padding: 15px 16px; font-size: 17px; }
+  .overlay { padding: 14px; }
+  .big-choice { min-width: 200px; padding: 20px 24px; font-size: 19px; }
+}
