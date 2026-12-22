@@ -1,1 +1,29 @@
-{"rules":{".read":false,".write":false,"rooms":{"$code":{".read":"auth != null",".write":"auth != null"}}}}
+{
+    "rules": {
+        ".read": false,
+        ".write": false,
+        "rooms": {
+            "$code": {
+                "actions": {
+                    "$action": {
+                        ".validate": "newData.hasChildren(['type', 'playerId']) && newData.child('type').isString() && newData.child('playerId').isString()",
+                        ".write": "auth != null && ((!data.exists() && newData.child('playerId').val() === auth.uid) || root.child('rooms').child($code).child('hostUid').val() === auth.uid)"
+                    },
+                    ".read": "auth != null && root.child('rooms').child($code).child('hostUid').val() === auth.uid"
+                },
+                "hostUid": {
+                    ".read": "auth != null",
+                    ".write": "auth != null && (!data.exists() || data.val() === auth.uid) && newData.val() === auth.uid"
+                },
+                "media": {
+                    ".read": "auth != null",
+                    ".write": "auth != null && root.child('rooms').child($code).child('hostUid').val() === auth.uid"
+                },
+                "state": {
+                    ".read": "auth != null",
+                    ".write": "auth != null && root.child('rooms').child($code).child('hostUid').val() === auth.uid"
+                }
+            }
+        }
+    }
+}

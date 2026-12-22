@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.3.5';
-import { demoPack } from './demo-pack.js?v=0.3.5';
+import { firebaseConfig } from './firebase-config.js?v=0.4.0';
+import { demoPack } from './demo-pack.js?v=0.4.0';
 
-const VERSION = '0.3.5';
+const VERSION = '0.4.0';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 function hostUnlocked() {
@@ -67,7 +67,7 @@ const firebaseReady = !forceDemo && firebaseConfig.apiKey && !firebaseConfig.api
   && /firebasedatabase\.app|firebaseio\.com/.test(firebaseConfig.databaseURL || '');
 
 class FirebaseTransport {
-  constructor() { this.db = null; this.mods = null; }
+  constructor() { this.db = null; this.mods = null; this.uid = null; }
   async init() {
     const V = '10.13.2';
     const [appMod, authMod, dbMod] = await Promise.all([
@@ -77,7 +77,10 @@ class FirebaseTransport {
     ]);
     this.mods = dbMod;
     const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(firebaseConfig);
-    await authMod.signInAnonymously(authMod.getAuth(app));
+    const auth = authMod.getAuth(app);
+    const cred = auth.currentUser ? { user: auth.currentUser }
+      : await authMod.signInAnonymously(auth);
+    this.uid = cred.user.uid;
     this.db = dbMod.getDatabase(app);
     dbMod.onValue(dbMod.ref(this.db, '.info/connected'), (snap) => {
       if (snap.val()) setConn('Firebase: подключено', 'ok');
@@ -88,8 +91,13 @@ class FirebaseTransport {
     if (!this.db || !this.mods) throw new Error('Firebase ещё не подключён, подожди секунду и попробуй ещё раз');
     return this.mods.ref(this.db, path);
   }
+  async roomExists(code) {
+    const snap = await this.mods.get(this.ref(`rooms/${code}/hostUid`));
+    return snap.exists();
+  }
   async createRoom(code, state) {
-    await this.mods.remove(this.ref(`rooms/${code}`));
+    if (await this.roomExists(code)) throw new Error('room-exists');
+    await this.mods.set(this.ref(`rooms/${code}/hostUid`), this.uid);
     await this.mods.set(this.ref(`rooms/${code}/state`), state);
   }
   watchState(code, cb) {
@@ -123,14 +131,18 @@ class FirebaseTransport {
 
 // Демо-режим без Firebase: синхронизация только между вкладками одного браузера.
 class LocalTransport {
-  constructor() { this.timers = []; }
+  constructor() { this.timers = []; this.uid = null; }
   async init() { setConn('Демо-режим: один браузер', 'bad'); }
   stateKey(code) { return `si_room_${code}_state`; }
   actionsKey(code) { return `si_room_${code}_actions`; }
   readState(code) {
     try { return JSON.parse(localStorage.getItem(this.stateKey(code))); } catch { return null; }
   }
+  async roomExists(code) {
+    return !!localStorage.getItem(this.stateKey(code));
+  }
   async createRoom(code, state) {
+    if (await this.roomExists(code)) throw new Error('room-exists');
     localStorage.removeItem(this.actionsKey(code));
     localStorage.setItem(this.stateKey(code), JSON.stringify(state));
   }
@@ -207,6 +219,10 @@ let answerVisible = false;
 let buzzSent = false;
 let lastBuzzedBy = null;
 let currentMedia = null; // {key, image, audio} текущего вопроса (дисплей/игроки)
+// Ставки и ответы финала до показа знает только ведущий.
+let hostSecrets = { auctionBets: {}, finalBets: {}, finalAnswers: {} };
+// Свои ставки/ответ игрок помнит локально: в общем состоянии их нет.
+let myLocal = { auctionBet: null, finalBet: null, finalAnswer: '' };
 
 function safeMediaSrc(src, kind) {
   if (!src || typeof src !== 'string') return null;
@@ -237,7 +253,7 @@ function clearMedia() {
   ensureTransport().then(() => transport.writeMedia(roomCode, null)).catch(() => {});
 }
 
-const playerId = (() => {
+let playerId = (() => {
   let id = localStorage.getItem('si_player_id');
   if (!id) { id = uid(); localStorage.setItem('si_player_id', id); }
   return id;
@@ -256,7 +272,14 @@ function normalizeState(st) {
   if (st.final) {
     st.final.bets = st.final.bets || {};
     st.final.answers = st.final.answers || {};
+    st.final.judged = st.final.judged || {};
+    st.final.themes = st.final.themes || [];
+    st.final.remaining = st.final.remaining || [];
+    st.final.eligible = st.final.eligible || [];
+    st.final.betBy = st.final.betBy || [];
+    st.final.answeredBy = st.final.answeredBy || [];
   }
+  if (st.current) st.current.betBy = st.current.betBy || [];
   return st;
 }
 
@@ -473,9 +496,30 @@ function newGameState(code) {
   };
 }
 
+function saveHostSession() {
+  if (mode !== 'host' || !state) return;
+  try {
+    localStorage.setItem('si_host_session', JSON.stringify({
+      code: roomCode, state, packName: pack?.name || '', savedAt: Date.now(),
+      secrets: hostSecrets
+    }));
+  } catch { /* сессия не влезла — игра продолжается без восстановления */ }
+}
+function loadHostSession() {
+  try {
+    const raw = localStorage.getItem('si_host_session');
+    if (!raw) return null;
+    const session = JSON.parse(raw);
+    if (!session?.code || !session?.state) return null;
+    if (Date.now() - (session.savedAt || 0) > 12 * 60 * 60 * 1000) return null;
+    return session;
+  } catch { return null; }
+}
+
 let saveChain = Promise.resolve();
 function save() {
   state.updatedAt = Date.now();
+  saveHostSession();
   render();
   const snapshot = JSON.parse(JSON.stringify(state));
   const code = roomCode;
@@ -496,14 +540,25 @@ async function startHost() {
   mode = 'host';
   pack = loadPack();
   const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-  roomCode = Array.from({ length: 6 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
   state = null;
   appEl.innerHTML = `<div class="home"><h1>Своя игра</h1>
-    <p class="sub">Создаём комнату ${esc(roomCode)}…</p></div>`;
+    <p class="sub">Создаём комнату…</p></div>`;
   try {
     await ensureTransport();
-    state = newGameState(roomCode);
-    await transport.createRoom(roomCode, state);
+    let created = false;
+    for (let attempt = 0; attempt < 6 && !created; attempt += 1) {
+      roomCode = Array.from({ length: 6 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
+      state = newGameState(roomCode);
+      try {
+        await transport.createRoom(roomCode, state);
+        created = true;
+      } catch (err) {
+        if (err.message !== 'room-exists') throw err;
+      }
+    }
+    if (!created) throw new Error('не удалось подобрать свободный код комнаты');
+    hostSecrets = { auctionBets: {}, finalBets: {}, finalAnswers: {} };
+    saveHostSession();
   } catch (err) {
     mode = 'home';
     state = null;
@@ -516,9 +571,42 @@ async function startHost() {
   render();
 }
 
+async function resumeHost() {
+  const session = loadHostSession();
+  if (!session) { showError('Сохранённой комнаты нет'); return; }
+  clearError();
+  mode = 'host';
+  pack = loadPack();
+  roomCode = session.code;
+  state = normalizeState(session.state);
+  hostSecrets = session.secrets || { auctionBets: {}, finalBets: {}, finalAnswers: {} };
+  appEl.innerHTML = `<div class="home"><h1>Своя игра</h1>
+    <p class="sub">Возвращаемся в комнату ${esc(roomCode)}…</p></div>`;
+  try {
+    await ensureTransport();
+    await transport.writeState(roomCode, state);
+  } catch (err) {
+    mode = 'home';
+    state = null;
+    renderHome();
+    showError('Не удалось продолжить комнату: ' + err.message);
+    return;
+  }
+  if (session.packName && pack.name && session.packName !== pack.name) {
+    showError(`Внимание: сейчас загружен пакет «${pack.name}», а игра шла на «${session.packName}». Ответы могут не совпадать.`);
+  }
+  transport.watchActions(roomCode, handleAction);
+  pollVoices();
+  render();
+}
+
 function handleAction(id, action) {
   if (!action || mode !== 'host' || !state) return;
   const pid = action.playerId;
+  if (typeof pid !== 'string' || !/^[A-Za-z0-9_-]{2,64}$/.test(pid)) {
+    transport.deleteAction(roomCode, id);
+    return;
+  }
   let changed = false;
 
   if (action.type === 'join' && pid) {
@@ -556,15 +644,22 @@ function handleAction(id, action) {
     }
   } else if (action.type === 'auctionBet' && state.players[pid] && state.phase === 'auction') {
     const maxBet = Math.max(state.current.price, state.players[pid].score);
-    state.current.bets[pid] = clampInt(action.bet, state.current.price, maxBet);
+    const prev = hostSecrets.auctionBets[pid];
+    hostSecrets.auctionBets[pid] = {
+      bet: clampInt(action.bet, state.current.price, maxBet),
+      ts: prev?.ts || Date.now()
+    };
+    if (!state.current.betBy.includes(pid)) state.current.betBy.push(pid);
     changed = true;
   } else if (action.type === 'finalBet' && state.phase === 'finalBet'
       && state.final?.eligible?.includes(pid)) {
-    state.final.bets[pid] = clampInt(action.bet, 0, Math.max(0, state.players[pid].score));
+    hostSecrets.finalBets[pid] = clampInt(action.bet, 0, Math.max(0, state.players[pid].score));
+    if (!state.final.betBy.includes(pid)) state.final.betBy.push(pid);
     changed = true;
   } else if (action.type === 'finalAnswer' && state.phase === 'finalQuestion'
       && state.final?.eligible?.includes(pid)) {
-    state.final.answers[pid] = String(action.answer || '').slice(0, 200);
+    hostSecrets.finalAnswers[pid] = String(action.answer || '').slice(0, 200);
+    if (!state.final.answeredBy.includes(pid)) state.final.answeredBy.push(pid);
     changed = true;
   }
 
@@ -600,10 +695,11 @@ function openCell(tIdx, qIdx) {
     excluded: {},
     early: {},
     buzzOpenAt: null,
-    bets: {},
+    betBy: [],
     deadline: null,
     mediaKey: publishMedia(q)
   };
+  hostSecrets.auctionBets = {};
   state.phase = q.type === 'cat' ? 'cat' : q.type === 'auction' ? 'auction' : 'question';
   state.message = '';
   if (localStorage.getItem('si_tts_host') === '1') {
@@ -655,19 +751,30 @@ function judge(correct) {
 
 function startFinal() {
   state.current = null;
-  state.phase = 'finalThemes';
+  clearMedia();
+  hostSecrets.finalBets = {};
+  hostSecrets.finalAnswers = {};
+  const eligible = playersList().filter((p) => p.score > 0).map((p) => p.id);
   state.final = {
     themes: pack.final.map((f) => f.theme),
     remaining: pack.final.map((_, i) => i),
     selected: null,
     question: null,
-    eligible: playersList().filter((p) => p.score > 0).map((p) => p.id),
+    eligible,
+    betBy: [],
+    answeredBy: [],
     bets: {},
     answers: {},
     judged: {},
     deadline: null
   };
-  state.message = '';
+  if (!eligible.length) {
+    state.phase = 'finished';
+    state.message = 'В финал никто не прошёл по счёту';
+  } else {
+    state.phase = 'finalThemes';
+    state.message = '';
+  }
   save();
 }
 
@@ -696,11 +803,11 @@ function hostAction(action, el) {
       if (localStorage.getItem('si_tts_host') === '1') speak(state.current.question);
       save(); break;
     case 'auction-start': {
-      const bets = Object.entries(state.current.bets);
+      const bets = Object.entries(hostSecrets.auctionBets);
       if (!bets.length) { showError('Ставок пока нет'); break; }
-      bets.sort((a, b) => b[1] - a[1]);
+      bets.sort((a, b) => (b[1].bet - a[1].bet) || (a[1].ts - b[1].ts));
       state.current.assignedTo = bets[0][0];
-      state.current.price = bets[0][1];
+      state.current.price = bets[0][1].bet;
       state.current.deadline = Date.now() + 30000;
       state.phase = 'assigned';
       save(); break;
@@ -735,6 +842,8 @@ function hostAction(action, el) {
       save(); break;
     }
     case 'final-reveal':
+      state.final.bets = { ...hostSecrets.finalBets };
+      state.final.answers = { ...hostSecrets.finalAnswers };
       state.phase = 'finalReveal'; save(); break;
     case 'final-judge': {
       const correct = el.dataset.correct === '1';
@@ -742,7 +851,7 @@ function hostAction(action, el) {
       state.final.judged[id] = correct;
       state.lastResult = { correct, ts: Date.now() };
       playResultSound(correct);
-      const bet = state.final.bets[id] || 0;
+      const bet = hostSecrets.finalBets[id] ?? state.final.bets[id] ?? 0;
       state.players[id].score += correct ? bet : -bet;
       if (state.final.eligible.every((pid) => state.final.judged[pid] !== undefined)) {
         state.phase = 'finished';
@@ -759,6 +868,7 @@ function hostAction(action, el) {
       state.ttsDisplay = keepTts;
       state.theme = keepTheme;
       state.phase = 'board';
+      clearMedia();
       save(); break;
     }
     case 'copy-link':
@@ -786,11 +896,20 @@ function hostAction(action, el) {
       }
       break;
     case 'import-pack': document.getElementById('packFile')?.click(); break;
-    case 'use-demo':
+    case 'use-demo': {
+      if (!confirm('Вернуть демо-пакет? Текущая игра начнётся заново, игроки и счета сохранятся.')) break;
       localStorage.removeItem('si_pack');
       pack = demoPack;
+      const players = state.players;
+      const keepTts = state.ttsDisplay;
+      const keepTheme = state.theme;
       state = newGameState(roomCode);
+      state.players = players;
+      state.ttsDisplay = keepTts;
+      state.theme = keepTheme;
+      clearMedia();
       save(); break;
+    }
     case 'export-template': {
       const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
@@ -949,7 +1068,7 @@ function hostQuestionHtml() {
     controls = `<div class="assign-grid">${playersList().map((p) =>
       `<button style="background:${esc(p.color)}" data-action="cat-assign" data-id="${p.id}">${esc(p.name)}</button>`).join('')}</div>`;
   } else if (state.phase === 'auction') {
-    const bets = Object.entries(c.bets);
+    const bets = Object.entries(hostSecrets.auctionBets).map(([pid, v]) => [pid, v.bet]);
     status = bets.length
       ? 'Ставки: ' + bets.map(([pid, bet]) => `${esc(playerName(pid))} — ${bet}`).join(' · ')
       : 'Вопрос-аукцион: игроки делают ставки с телефонов';
@@ -1005,14 +1124,14 @@ function hostFinalHtml() {
     controls = '<div class="q-status">Игроки по очереди убирают темы. Нажимай тему, которую назвали.</div>';
   } else if (state.phase === 'finalBet') {
     const theme = f.themes[f.selected];
-    const bets = Object.entries(f.bets);
+    const bets = f.betBy || [];
     body = `<div class="q-text">Тема финала: ${esc(theme)}</div>`;
     controls = `<div class="q-status">${bets.length
-      ? 'Ставки сделаны: ' + bets.map(([pid]) => esc(playerName(pid))).join(', ')
+      ? 'Ставки сделаны: ' + bets.map((pid) => esc(playerName(pid))).join(', ')
       : 'Игроки делают ставки с телефонов'}</div>
       <div class="q-controls"><button class="btn-gold" data-action="final-question">Показать вопрос</button></div>`;
   } else if (state.phase === 'finalQuestion') {
-    const answered = Object.keys(f.answers);
+    const answered = f.answeredBy || [];
     body = `<div class="q-text">${esc(f.question)}</div>` + mediaHtml(pack.final[f.selected]);
     controls = `<div class="q-status">Ответили: ${answered.length} из ${f.eligible.length}</div>
       <div class="q-answer">${answerVisible ? 'Ответ: ' + esc(pack.final[f.selected].a) : ''}
@@ -1055,6 +1174,20 @@ function hostFinalHtml() {
 
 /* ================= display (tablet, read-only) ================= */
 
+let joinTimer = null;
+function armJoinTimeout(kind) {
+  clearTimeout(joinTimer);
+  joinTimer = setTimeout(() => {
+    if (!state && (mode === 'display' || mode === 'player')) {
+      const code = roomCode;
+      mode = 'home';
+      renderHome(code, kind);
+      showError(`Комната ${code} не найдена. Проверь код на телефоне ведущего.`);
+    }
+  }, 9000);
+}
+function disarmJoinTimeout() { clearTimeout(joinTimer); joinTimer = null; }
+
 async function startDisplay(code) {
   clearError();
   mode = 'display';
@@ -1069,9 +1202,11 @@ async function startDisplay(code) {
     showError('Не удалось подключиться: ' + err.message);
     return;
   }
+  armJoinTimeout('display');
   transport.watchMedia(roomCode, (media) => { currentMedia = media; render(); });
   transport.watchState(roomCode, (newState) => {
     state = normalizeState(newState);
+    if (state) disarmJoinTimeout();
     playResultIfNeeded();
     speakCurrentIfNeeded();
     render();
@@ -1135,7 +1270,7 @@ function displayQuestionHtml() {
   let status = '';
   if (state.phase === 'cat') status = '🐱 Кот в мешке! Кому достанется вопрос?';
   else if (state.phase === 'auction') {
-    const made = Object.keys(c.bets || {});
+    const made = c.betBy || [];
     status = made.length
       ? 'Ставки сделали: ' + made.map((pid) => esc(playerName(pid))).join(', ')
       : 'Вопрос-аукцион: делайте ставки с телефонов';
@@ -1177,7 +1312,7 @@ function displayFinalHtml() {
   } else if (state.phase === 'finalQuestion') {
     body = `<div class="q-text">${esc(f.question)}</div>`
       + (currentMedia?.key === f.mediaKey ? mediaHtml(currentMedia) : '')
-      + `<div class="q-status">Пишите ответы с телефонов · ответили ${Object.keys(f.answers).length} из ${f.eligible.length}</div>`;
+      + `<div class="q-status">Пишите ответы с телефонов · ответили ${(f.answeredBy || []).length} из ${f.eligible.length}</div>`;
   } else {
     const rows = f.eligible.map((pid) => `<div class="final-answer-row">
         <span class="fa-name">${esc(playerName(pid))}</span>
@@ -1216,9 +1351,12 @@ async function startPlayer(code, name) {
     showError('Не удалось подключиться: ' + err.message);
     return;
   }
+  if (transport.uid) playerId = transport.uid;
+  armJoinTimeout('player');
   transport.watchMedia(roomCode, (media) => { currentMedia = media; });
   transport.watchState(roomCode, (newState) => {
     state = normalizeState(newState);
+    if (state) disarmJoinTimeout();
     playResultIfNeeded();
     if (state?.current?.buzzedBy === playerId && lastBuzzedBy !== playerId) {
       navigator.vibrate?.([80, 40, 80]);
@@ -1226,6 +1364,11 @@ async function startPlayer(code, name) {
     }
     lastBuzzedBy = state?.current?.buzzedBy || null;
     if (!state?.current?.buzzOpen) buzzSent = false;
+    const qKey = state?.current ? `${state.current.round}-${state.current.themeIdx}-${state.current.qIdx}` : '';
+    if (qKey !== myLocal.qKey) { myLocal = { auctionBet: null, finalBet: myLocal.finalBet, finalAnswer: myLocal.finalAnswer, qKey }; }
+    if (state?.phase === 'lobby' || state?.phase === 'board') {
+      myLocal.finalBet = null; myLocal.finalAnswer = '';
+    }
     render();
   });
   await transport.sendAction(roomCode, { type: 'join', playerId, name });
@@ -1242,18 +1385,21 @@ async function playerAction(action, el) {
       await transport.sendAction(roomCode, { type: 'buzz', playerId });
     } else if (action === 'auction-bet') {
       const input = document.getElementById('betInput');
+      myLocal.auctionBet = Number(input?.value);
       await transport.sendAction(roomCode,
-        { type: 'auctionBet', playerId, bet: Number(input?.value) });
+        { type: 'auctionBet', playerId, bet: myLocal.auctionBet });
       el.textContent = 'Ставка отправлена';
     } else if (action === 'final-bet') {
       const input = document.getElementById('betInput');
+      myLocal.finalBet = Number(input?.value);
       await transport.sendAction(roomCode,
-        { type: 'finalBet', playerId, bet: Number(input?.value) });
+        { type: 'finalBet', playerId, bet: myLocal.finalBet });
       el.textContent = 'Ставка отправлена';
     } else if (action === 'final-answer') {
       const input = document.getElementById('answerInput');
+      myLocal.finalAnswer = input?.value || '';
       await transport.sendAction(roomCode,
-        { type: 'finalAnswer', playerId, answer: input?.value || '' });
+        { type: 'finalAnswer', playerId, answer: myLocal.finalAnswer });
       el.textContent = 'Ответ отправлен';
     }
   } catch (err) {
@@ -1349,7 +1495,7 @@ function renderPlayer() {
       }
       break;
     case 'auction': {
-      const myBet = c.bets?.[playerId];
+      const myBet = myLocal.auctionBet;
       const maxBet = Math.max(c.price, me.score);
       status = `Вопрос-аукцион. Минимальная ставка ${c.price}, у тебя ${me.score}.`;
       main = `<div class="player-form">
@@ -1371,7 +1517,7 @@ function renderPlayer() {
         status = 'Счёт не выше нуля — в финале ты зритель.';
         main = buzzButton(false, 'Финал');
       } else {
-        const myBet = f.bets?.[playerId];
+        const myBet = myLocal.finalBet;
         status = `Тема финала: ${esc(f.themes[f.selected])}. У тебя ${me.score}.`;
         main = `<div class="player-form">
           <label>Ставка (от 0 до ${me.score})
@@ -1388,7 +1534,7 @@ function renderPlayer() {
         status = 'Финал. Слушай вопрос на планшете.';
         main = buzzButton(false, 'Финал');
       } else {
-        const myAnswer = f.answers?.[playerId];
+        const myAnswer = myLocal.finalAnswer;
         status = 'Пиши ответ. Никто не видит его до показа.';
         main = `<div class="player-form">
           <label>Твой ответ
@@ -1445,6 +1591,7 @@ function renderHome(prefillRoom = '', prefillMode = 'player') {
     ${firebaseReady ? '' : '<br><b>Firebase ещё не настроен:</b> сейчас демо-режим одного браузера (вкладки).'}</p>
     <div class="choices">
       <button class="big-choice" data-action="go-host">Ведущий<small>мой телефон, создаёт комнату</small></button>
+      ${loadHostSession() ? `<button class="big-choice" data-action="resume-host">↩ Продолжить комнату ${esc(loadHostSession().code)}<small>после перезагрузки страницы</small></button>` : ''}
       <button class="big-choice" data-action="go-display">Дисплей<small>планшет, только табло</small></button>
       <button class="big-choice" data-action="go-player">Я игрок<small>телефон-кнопка</small></button>
       <a class="big-choice" href="editor.html" style="text-decoration:none">✏️ Редактор вопросов<small>свой сет: картинки и музыка</small></a>
@@ -1500,9 +1647,18 @@ function applyTheme() {
 
 function render() {
   applyTheme();
+  // Сохраняем играющий <audio>, чтобы музыка не перезапускалась на каждый рендер.
+  const oldAudio = appEl.querySelector?.('.q-media audio');
+  const oldSrc = oldAudio?.getAttribute('src');
   if (mode === 'host' && state) renderHost();
   else if (mode === 'display') renderDisplay();
   else if (mode === 'player') renderPlayer();
+  if (oldAudio && oldSrc) {
+    const newAudio = appEl.querySelector?.('.q-media audio');
+    if (newAudio && newAudio.getAttribute('src') === oldSrc) {
+      newAudio.replaceWith(oldAudio);
+    }
+  }
 }
 
 appEl.addEventListener('click', (e) => {
@@ -1512,6 +1668,11 @@ appEl.addEventListener('click', (e) => {
   if (action === 'go-home') { renderHome(); return; }
   if (action === 'go-host') {
     if (hostUnlocked()) startHost();
+    else renderHostPassword();
+    return;
+  }
+  if (action === 'resume-host') {
+    if (hostUnlocked()) resumeHost();
     else renderHostPassword();
     return;
   }

@@ -1,4 +1,4 @@
-import { demoPack } from './demo-pack.js?v=0.3.5';
+import { demoPack } from './demo-pack.js?v=0.4.0';
 
 const appEl = document.getElementById('editorApp');
 const errorBar = document.getElementById('errorBar');
@@ -41,7 +41,10 @@ function loadInitial() {
 let pack = loadInitial();
 let activeRound = 0; // 0..rounds-1, или 'final'
 
-function autosave() {
+let autosaveTimer = null;
+function flushAutosave() {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = null;
   try {
     localStorage.setItem('si_editor_pack', JSON.stringify(pack));
     clearError();
@@ -49,8 +52,13 @@ function autosave() {
     showError('Черновик не помещается в память браузера (слишком большие картинки/музыка). '
       + 'Экспортируй сет в файл, чтобы не потерять.');
   }
-  updateSummary();
 }
+function autosave() {
+  updateSummary();
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(flushAutosave, 700);
+}
+window.addEventListener('beforeunload', flushAutosave);
 
 function stats() {
   let total = 0; let filled = 0; let media = 0;
@@ -339,6 +347,7 @@ appEl.addEventListener('click', (e) => {
     autosave();
     render();
   } else if (action === 'export') {
+    flushAutosave();
     const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -346,6 +355,7 @@ appEl.addEventListener('click', (e) => {
     a.click();
     URL.revokeObjectURL(a.href);
   } else if (action === 'use-in-game') {
+    flushAutosave();
     const v = validate(pack);
     if (v !== true) { showError('Сет ещё не готов: ' + v); return; }
     try {
