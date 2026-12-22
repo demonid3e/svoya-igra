@@ -270,3 +270,11 @@ body.newyear .q-media img { border-color: #d9a514; }
   background:linear-gradient(90deg,#16a34a,#22c55e); }
 .buzz .lock-label { position:relative; z-index:1;
   font-variant-numeric:tabular-nums; }
+
+.picon { font-size:22px; line-height:1; }
+.icon-picker-label { font-weight:700; margin:4px 0 8px; }
+.icon-grid { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; }
+.icon-choice { font-size:30px; padding:10px 0; border-radius:14px; cursor:pointer;
+  border:2px solid rgba(255,255,255,.25); background:rgba(255,255,255,.08); }
+.icon-choice.selected { border-color:#f5b301; background:rgba(245,179,1,.25);
+  transform:scale(1.06); }

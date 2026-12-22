@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.4.3';
-import { demoPack } from './demo-pack.js?v=0.4.3';
+import { firebaseConfig } from './firebase-config.js?v=0.4.4';
+import { demoPack } from './demo-pack.js?v=0.4.4';
 
-const VERSION = '0.4.3';
+const VERSION = '0.4.4';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 const ROOM_IDLE_MS = 20 * 60 * 1000; // комната закрывается после 20 минут без активности
@@ -37,6 +37,8 @@ function renderHostPassword() {
   });
   document.getElementById('hostPassInput')?.focus();
 }
+const PLAYER_ICONS = ['🤡','🐸','🦄','🐙','🦖','🍕','🚀','🐱','🦉','🐷',
+  '🦊','🐼','🦁','🐯','🐵','🦜','🐢','🦩','🍩','👽'];
 const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
 const appEl = document.getElementById('app');
 const connPill = document.getElementById('connPill');
@@ -434,6 +436,7 @@ function scoresHtml(highlightId) {
   return list.map((p) => `
     <div class="player-row ${p.id === highlightId ? 'buzzed' : ''}">
       <span class="dot" style="background:${esc(p.color)}"></span>
+      <span class="picon">${esc(p.icon || '🐸')}</span>
       <span class="pname">${esc(p.name)}</span>
       <span class="pscore">${p.score}</span>
       ${mode === 'host' ? `<span class="score-btns">
@@ -613,6 +616,7 @@ function handleAction(id, action) {
 
   if (action.type === 'join' && pid) {
     const name = String(action.name || 'Игрок').slice(0, 24);
+    const icon = PLAYER_ICONS.includes(action.icon) ? action.icon : '🐸';
     if (!state.players[pid]) {
       if (Object.keys(state.players).length >= 6) {
         transport.deleteAction(roomCode, id);
@@ -620,12 +624,14 @@ function handleAction(id, action) {
       }
       state.players[pid] = {
         name,
+        icon,
         color: COLORS[Object.keys(state.players).length % COLORS.length],
         score: 0,
         joinedAt: Date.now()
       };
     } else {
       state.players[pid].name = name;
+      state.players[pid].icon = icon;
     }
     changed = true;
   } else if (action.type === 'buzz' && state.players[pid]) {
@@ -1368,11 +1374,13 @@ function displayFinalHtml() {
 
 /* ================= player ================= */
 
-async function startPlayer(code, name) {
+async function startPlayer(code, name, icon) {
   clearError();
   mode = 'player';
   roomCode = code.trim().toUpperCase();
   localStorage.setItem('si_player_name', name);
+  const chosenIcon = PLAYER_ICONS.includes(icon) ? icon : '🐸';
+  localStorage.setItem('si_player_icon', chosenIcon);
   state = null;
   render();
   try {
@@ -1403,7 +1411,7 @@ async function startPlayer(code, name) {
     }
     render();
   });
-  await transport.sendAction(roomCode, { type: 'join', playerId, name });
+  await transport.sendAction(roomCode, { type: 'join', playerId, name, icon: chosenIcon });
 }
 
 async function playerAction(action, el) {
@@ -1600,6 +1608,7 @@ function renderPlayer() {
   <div class="player">
     <div class="player-top">
       <span class="dot" style="background:${esc(me.color)}"></span>
+      <span class="picon">${esc(me.icon || '🐸')}</span>
       <span class="pname">${esc(me.name)}</span>
       <span class="pscore">${me.score}</span>
     </div>
@@ -1616,8 +1625,11 @@ function renderPlayer() {
 
 /* ================= home / render / events ================= */
 
+let pendingIcon = null;
 function renderHome(prefillRoom = '', prefillMode = 'player') {
   const savedName = localStorage.getItem('si_player_name') || '';
+  pendingIcon = PLAYER_ICONS.includes(localStorage.getItem('si_player_icon'))
+    ? localStorage.getItem('si_player_icon') : PLAYER_ICONS[0];
   appEl.innerHTML = `
   <div class="home">
     <h1>Своя игра</h1>
@@ -1635,6 +1647,14 @@ function renderHome(prefillRoom = '', prefillMode = 'player') {
         <input id="nameInput" type="text" autocomplete="name" maxlength="24"
           value="${esc(savedName)}" placeholder="Имя" required>
       </label>
+      <div id="iconPicker" ${prefillMode === 'display' ? 'hidden' : ''}>
+        <div class="icon-picker-label">Твоя иконка</div>
+        <div class="icon-grid">
+          ${PLAYER_ICONS.map((icon) => `<button type="button"
+            class="icon-choice ${icon === pendingIcon ? 'selected' : ''}"
+            data-action="pick-icon" data-icon="${icon}">${icon}</button>`).join('')}
+        </div>
+      </div>
       <label>Код комнаты
         <input id="roomInput" type="text" autocomplete="off" maxlength="6"
           value="${esc(prefillRoom)}" placeholder="Например, K7M2PX" required
@@ -1651,7 +1671,7 @@ function renderHome(prefillRoom = '', prefillMode = 'player') {
     const code = document.getElementById('roomInput').value.trim();
     if (!code) return;
     if (formMode === 'display') startDisplay(code);
-    else if (name) startPlayer(code, name);
+    else if (name) startPlayer(code, name, pendingIcon);
   });
 }
 
@@ -1737,6 +1757,12 @@ appEl.addEventListener('click', (e) => {
     else renderHostPassword();
     return;
   }
+  if (action === 'pick-icon') {
+    pendingIcon = el.dataset.icon;
+    document.querySelectorAll('.icon-choice').forEach((b) =>
+      b.classList.toggle('selected', b.dataset.icon === pendingIcon));
+    return;
+  }
   if (action === 'go-player' || action === 'go-display') {
     const form = document.getElementById('joinForm');
     if (form) {
@@ -1746,6 +1772,8 @@ appEl.addEventListener('click', (e) => {
       const nameLabel = document.getElementById('nameLabel');
       const nameInput = document.getElementById('nameInput');
       if (nameLabel) nameLabel.hidden = formMode === 'display';
+      const iconPicker = document.getElementById('iconPicker');
+      if (iconPicker) iconPicker.hidden = formMode === 'display';
       if (nameInput) nameInput.required = formMode !== 'display';
       const submit = document.getElementById('joinSubmit');
       if (submit) submit.textContent = formMode === 'display' ? 'Подключить дисплей' : 'Войти в игру';
