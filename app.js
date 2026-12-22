@@ -1,9 +1,10 @@
-import { firebaseConfig } from './firebase-config.js?v=0.4.2';
-import { demoPack } from './demo-pack.js?v=0.4.2';
+import { firebaseConfig } from './firebase-config.js?v=0.4.3';
+import { demoPack } from './demo-pack.js?v=0.4.3';
 
-const VERSION = '0.4.2';
+const VERSION = '0.4.3';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
+const ROOM_IDLE_MS = 20 * 60 * 1000; // комната закрывается после 20 минут без активности
 function hostUnlocked() {
   try { return sessionStorage.getItem('si_host_unlocked') === '1'; } catch { return false; }
 }
@@ -492,12 +493,13 @@ function newGameState(code) {
     ttsDisplay: false,
     theme: 'classic',
     lastResult: null,
-    createdAt: Date.now()
+    createdAt: Date.now(),
+    updatedAt: Date.now()
   };
 }
 
 function saveHostSession() {
-  if (mode !== 'host' || !state) return;
+  if (mode !== 'host' || !state || state.phase === 'closed') return;
   try {
     localStorage.setItem('si_host_session', JSON.stringify({
       code: roomCode, state, packName: pack?.name || '', savedAt: Date.now(),
@@ -707,6 +709,33 @@ function openCell(tIdx, qIdx) {
   }
   save();
 }
+
+function roomIdle() {
+  return !!state && state.phase !== 'closed' && state.updatedAt
+    && Date.now() - state.updatedAt > ROOM_IDLE_MS;
+}
+function closedHtml() {
+  return `<div class="home">
+    <h1>Своя игра</h1>
+    <p class="sub">Комната ${esc(roomCode)} закрыта: 20 минут без активности.</p>
+    <div class="choices">
+      <button class="big-choice" data-action="go-home">На главный экран</button>
+    </div>
+  </div>`;
+}
+function closeRoomIdle() {
+  if (mode !== 'host' || !state || state.phase === 'closed') return;
+  state.phase = 'closed';
+  state.current = null;
+  state.message = 'Комната закрыта: 20 минут без активности';
+  clearMedia();
+  try { localStorage.removeItem('si_host_session'); } catch { /* не критично */ }
+  save();
+}
+setInterval(() => {
+  if (mode === 'host' && roomIdle()) closeRoomIdle();
+  else if ((mode === 'display' || mode === 'player') && roomIdle()) render();
+}, 30000);
 
 function closeQuestion(message) {
   state.current = null;
@@ -948,6 +977,7 @@ function boardHtml(interactive) {
 }
 
 function renderHost() {
+  if (state.phase === 'closed') { appEl.innerHTML = closedHtml(); return; }
   const list = playersList();
   const inQuestion = ['question', 'buzzed', 'cat', 'auction', 'assigned'].includes(state.phase);
   const inFinal = state.phase.startsWith('final') || state.phase === 'finished';
@@ -1223,6 +1253,7 @@ function renderDisplay() {
     </div>`;
     return;
   }
+  if (state.phase === 'closed' || roomIdle()) { appEl.innerHTML = closedHtml(); return; }
   const inQuestion = ['question', 'buzzed', 'cat', 'auction', 'assigned'].includes(state.phase);
   const inFinal = state.phase.startsWith('final') || state.phase === 'finished';
 
@@ -1424,6 +1455,7 @@ function renderPlayer() {
     return;
   }
 
+  if (state.phase === 'closed' || roomIdle()) { appEl.innerHTML = closedHtml(); return; }
   const me = state.players?.[playerId];
   if (!me) {
     appEl.innerHTML = `<div class="home">
@@ -1694,7 +1726,7 @@ appEl.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el || el.disabled) return;
   const action = el.dataset.action;
-  if (action === 'go-home') { renderHome(); return; }
+  if (action === 'go-home') { mode = 'home'; state = null; renderHome(); return; }
   if (action === 'go-host') {
     if (hostUnlocked()) startHost();
     else renderHostPassword();
