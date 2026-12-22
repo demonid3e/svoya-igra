@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.2.1';
-import { demoPack } from './demo-pack.js?v=0.2.1';
+import { firebaseConfig } from './firebase-config.js?v=0.2.2';
+import { demoPack } from './demo-pack.js?v=0.2.2';
 
-const VERSION = '0.2.1';
+const VERSION = '0.2.2';
 const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
 const appEl = document.getElementById('app');
 const connPill = document.getElementById('connPill');
@@ -191,6 +191,18 @@ function beep(freq = 880, ms = 220) {
 }
 
 // Озвучка вопросов (TTS). Голос — русский, если устройство его отдаёт.
+const MALE_VOICE_HINTS = ['pavel', 'dmitry', 'dmitri', 'yuri', 'boris', 'male', 'муж', 'павел', 'дмитрий', 'юрий', 'борис'];
+const FEMALE_VOICE_HINTS = ['irina', 'milena', 'svetlana', 'ekaterina', 'female', 'жен', 'ирина', 'милена', 'светлана', 'екатерина'];
+function pickRussianVoice() {
+  try {
+    const ru = speechSynthesis.getVoices().filter((v) => v.lang?.toLowerCase().startsWith('ru'));
+    if (!ru.length) return null;
+    const name = (v) => (v.name || '').toLowerCase();
+    return ru.find((v) => MALE_VOICE_HINTS.some((h) => name(v).includes(h)))
+      || ru.find((v) => !FEMALE_VOICE_HINTS.some((h) => name(v).includes(h)))
+      || ru[0];
+  } catch { return null; }
+}
 function speak(text) {
   try {
     if (!('speechSynthesis' in window) || !text) return false;
@@ -198,7 +210,7 @@ function speak(text) {
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'ru-RU';
     utter.rate = 0.95;
-    const voice = speechSynthesis.getVoices().find((v) => v.lang?.toLowerCase().startsWith('ru'));
+    const voice = pickRussianVoice();
     if (voice) utter.voice = voice;
     speechSynthesis.speak(utter);
     return true;
@@ -648,6 +660,7 @@ function renderHost() {
             <button class="${localStorage.getItem('si_tts_host') === '1' ? 'btn-gold' : 'btn-blue'}" data-action="toggle-tts-host">
               🔊 Озвучивать на моём телефоне: ${localStorage.getItem('si_tts_host') === '1' ? 'вкл' : 'выкл'}</button>
             <button class="btn-blue" data-action="tts-test">Проверить звук на этом устройстве</button>
+            <div class="muted">Голос на этом устройстве: ${esc(pickRussianVoice()?.name || 'русский голос не найден')}</div>
           </div>
           <p class="hint" style="margin-top:10px">Вопрос озвучивается при открытии ячейки.
           На планшете звук может потребовать одного касания экрана после входа в дисплей.</p>
