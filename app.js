@@ -1,8 +1,9 @@
-import { firebaseConfig } from './firebase-config.js?v=0.3.1';
-import { demoPack } from './demo-pack.js?v=0.3.1';
+import { firebaseConfig } from './firebase-config.js?v=0.3.2';
+import { demoPack } from './demo-pack.js?v=0.3.2';
 
-const VERSION = '0.3.1';
+const VERSION = '0.3.2';
 const HOST_PASSWORD = 'admin';
+const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 function hostUnlocked() {
   try { return sessionStorage.getItem('si_host_unlocked') === '1'; } catch { return false; }
 }
@@ -250,6 +251,7 @@ function normalizeState(st) {
   if (st.current) {
     st.current.bets = st.current.bets || {};
     st.current.excluded = st.current.excluded || {};
+    st.current.early = st.current.early || {};
   }
   if (st.final) {
     st.final.bets = st.final.bets || {};
@@ -537,7 +539,13 @@ function handleAction(id, action) {
     changed = true;
   } else if (action.type === 'buzz' && state.players[pid]) {
     const c = state.current;
-    if (state.phase === 'question' && c?.buzzOpen && !c.buzzedBy && !c.excluded?.[pid]) {
+    if (state.phase === 'question' && c && !c.buzzOpen && !c.excluded?.[pid] && !c.early?.[pid]) {
+      // Фальстарт: нажал до «Можно отвечать!» — блокировка после открытия.
+      c.early = c.early || {};
+      c.early[pid] = Date.now();
+      changed = true;
+    } else if (state.phase === 'question' && c?.buzzOpen && !c.buzzedBy && !c.excluded?.[pid]
+        && !(c.early?.[pid] && c.buzzOpenAt && Date.now() < c.buzzOpenAt + EARLY_BUZZ_LOCK_MS)) {
       c.buzzedBy = pid;
       c.buzzOpen = false;
       c.deadline = Date.now() + 30000;
@@ -589,6 +597,8 @@ function openCell(tIdx, qIdx) {
     buzzedBy: null,
     assignedTo: null,
     excluded: {},
+    early: {},
+    buzzOpenAt: null,
     bets: {},
     deadline: null,
     mediaKey: publishMedia(q)
@@ -636,6 +646,8 @@ function judge(correct) {
   }
   state.phase = 'question';
   c.buzzOpen = true;
+  c.buzzOpenAt = Date.now();
+  c.early = {};
   c.deadline = Date.now() + 20000;
   save();
 }
@@ -669,6 +681,7 @@ function hostAction(action, el) {
       state.phase = 'board'; state.message = ''; save(); break;
     case 'allow-buzz':
       state.current.buzzOpen = true;
+      state.current.buzzOpenAt = Date.now();
       state.current.deadline = Date.now() + 20000;
       save(); break;
     case 'judge-correct': judge(true); break;
@@ -934,7 +947,9 @@ function hostQuestionHtml() {
       <button class="btn-gold" data-action="auction-start" ${bets.length ? '' : 'disabled'}>Играет максимальная ставка</button>
       <button class="btn-red" data-action="skip">Пропустить вопрос</button></div>`;
   } else if (state.phase === 'question') {
-    status = c.buzzOpen ? 'Кнопки открыты — кто первый?' : 'Прочитай вопрос, затем открой кнопки';
+    const earlyNames = Object.keys(c.early || {}).map((pid) => playerName(pid));
+    status = (c.buzzOpen ? 'Кнопки открыты — кто первый?' : 'Прочитай вопрос, затем открой кнопки')
+      + (earlyNames.length ? `<br>Фальстарт: ${esc(earlyNames.join(', '))} — блокировка 3 сек` : '');
     controls = `<div class="q-controls">
       ${c.buzzOpen ? '' : '<button class="btn-gold" data-action="allow-buzz">Можно отвечать!</button>'}
       <button class="btn-red" data-action="skip">Никто / пропустить</button></div>`;
@@ -1115,7 +1130,9 @@ function displayQuestionHtml() {
       ? 'Ставки сделали: ' + made.map((pid) => esc(playerName(pid))).join(', ')
       : 'Вопрос-аукцион: делайте ставки с телефонов';
   } else if (state.phase === 'question') {
-    status = c.buzzOpen ? 'Кнопки открыты — кто первый?' : 'Слушайте вопрос…';
+    const earlyNames = Object.keys(c.early || {}).map((pid) => playerName(pid));
+    status = (c.buzzOpen ? 'Кнопки открыты — кто первый?' : 'Слушайте вопрос…')
+      + (earlyNames.length ? `<br>Фальстарт: ${esc(earlyNames.join(', '))} — блокировка 3 сек` : '');
   } else {
     const who = c.buzzedBy || c.assignedTo;
     status = `Отвечает: <span class="who">${esc(playerName(who))}</span>`;
@@ -1280,12 +1297,22 @@ function renderPlayer() {
       if (c.excluded?.[playerId]) {
         status = 'Ты уже отвечал неверно. Этот вопрос — для остальных.';
         main = buzzButton(false, 'Мимо');
+      } else if (c.buzzOpen && c.early?.[playerId] && c.buzzOpenAt
+          && Date.now() < c.buzzOpenAt + EARLY_BUZZ_LOCK_MS) {
+        const left = Math.ceil((c.buzzOpenAt + EARLY_BUZZ_LOCK_MS - Date.now()) / 1000);
+        status = `Фальстарт! Блокировка ещё ${left} сек…`;
+        main = buzzButton(false, 'Штраф…');
+        setTimeout(() => { if (mode === 'player') render(); },
+          c.buzzOpenAt + EARLY_BUZZ_LOCK_MS - Date.now() + 60);
       } else if (c.buzzOpen) {
         status = `${esc(c.theme)} · ${c.price}. Жми, если знаешь!`;
         main = buzzButton(!buzzSent, buzzSent ? 'Нажато…' : 'ОТВЕЧАТЬ!');
+      } else if (c.early?.[playerId]) {
+        status = 'Рано нажал! После открытия кнопок — блокировка 3 сек.';
+        main = buzzButton(false, 'Фальстарт');
       } else {
-        status = `${esc(c.theme)} · ${c.price}. Слушай вопрос…`;
-        main = buzzButton(false, 'Рано!');
+        status = `${esc(c.theme)} · ${c.price}. Слушай вопрос… Рано нажмёшь — блокировка 3 сек.`;
+        main = buzzButton(true, 'Жди…');
       }
       break;
     }
