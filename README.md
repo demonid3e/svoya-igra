@@ -19,6 +19,20 @@ text-to-speech reads questions aloud on the tablet and/or the host's phone
 
 Live / Сайт: https://demonid3e.github.io/svoya-igra/
 
+## Screenshots / Скриншоты
+
+| Tablet display: board / Планшет: табло | Tablet display: question / Планшет: вопрос |
+| --- | --- |
+| ![Display board](screenshots/display-board.png) | ![Display question](screenshots/display-question.png) |
+
+| Host phone / Телефон ведущего | Player buzzer / Кнопка игрока |
+| --- | --- |
+| ![Host question](screenshots/host-question.png) | ![Player buzzer](screenshots/player-buzzer.png) |
+
+| Home screen / Главный экран | Question editor / Редактор вопросов |
+| --- | --- |
+| ![Home](screenshots/home.png) | ![Editor](screenshots/editor.png) |
+
 ## Roles / Роли
 
 | Role / Роль | Device / Устройство | Sees / Видит |

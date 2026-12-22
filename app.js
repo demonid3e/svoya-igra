@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.4.4';
-import { demoPack } from './demo-pack.js?v=0.4.4';
+import { firebaseConfig } from './firebase-config.js?v=0.4.5';
+import { demoPack } from './demo-pack.js?v=0.4.5';
 
-const VERSION = '0.4.4';
+const VERSION = '0.4.5';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 const ROOM_IDLE_MS = 20 * 60 * 1000; // комната закрывается после 20 минут без активности
@@ -1645,7 +1645,7 @@ function renderHome(prefillRoom = '', prefillMode = 'player') {
     <form class="join-form" id="joinForm" data-mode="${prefillMode}" ${prefillRoom ? '' : 'hidden'}>
       <label id="nameLabel" ${prefillMode === 'display' ? 'hidden' : ''}>Твоё имя
         <input id="nameInput" type="text" autocomplete="name" maxlength="24"
-          value="${esc(savedName)}" placeholder="Имя" required>
+          value="${esc(savedName)}" placeholder="Имя" ${prefillMode === 'display' ? '' : 'required'}>
       </label>
       <div id="iconPicker" ${prefillMode === 'display' ? 'hidden' : ''}>
         <div class="icon-picker-label">Твоя иконка</div>
