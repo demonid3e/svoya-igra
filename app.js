@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.3.4';
-import { demoPack } from './demo-pack.js?v=0.3.4';
+import { firebaseConfig } from './firebase-config.js?v=0.3.5';
+import { demoPack } from './demo-pack.js?v=0.3.5';
 
-const VERSION = '0.3.4';
+const VERSION = '0.3.5';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 function hostUnlocked() {
@@ -467,6 +467,7 @@ function newGameState(code) {
     final: null,
     message: 'Ожидание игроков',
     ttsDisplay: false,
+    theme: 'classic',
     lastResult: null,
     createdAt: Date.now()
   };
@@ -752,9 +753,11 @@ function hostAction(action, el) {
       const players = state.players;
       Object.values(players).forEach((p) => { p.score = 0; });
       const keepTts = state.ttsDisplay;
+      const keepTheme = state.theme;
       state = newGameState(roomCode);
       state.players = players;
       state.ttsDisplay = keepTts;
+      state.theme = keepTheme;
       state.phase = 'board';
       save(); break;
     }
@@ -766,6 +769,9 @@ function hostAction(action, el) {
         .catch(() => showError('Не удалось скопировать. Ссылка: ' + url));
       break;
     }
+    case 'toggle-theme':
+      state.theme = state.theme === 'newyear' ? 'classic' : 'newyear';
+      save(); break;
     case 'toggle-tts-display':
       state.ttsDisplay = !state.ttsDisplay;
       save(); break;
@@ -857,6 +863,8 @@ function renderHost() {
         <div class="panel">
           <h3>Настройки</h3>
           <div class="stack">
+            <button class="${state.theme === 'newyear' ? 'btn-gold' : 'btn-blue'}" data-action="toggle-theme">
+              🎄 Новогодний стиль: ${state.theme === 'newyear' ? 'вкл' : 'выкл'}</button>
             <button class="${state.ttsDisplay ? 'btn-gold' : 'btn-blue'}" data-action="toggle-tts-display">
               🔊 Озвучивать вопросы на планшете: ${state.ttsDisplay ? 'вкл' : 'выкл'}</button>
             <button class="${localStorage.getItem('si_tts_host') === '1' ? 'btn-gold' : 'btn-blue'}" data-action="toggle-tts-host">
@@ -916,9 +924,11 @@ function renderHost() {
       pack = parsed;
       const players = state.players;
       const keepTts = state.ttsDisplay;
+      const keepTheme = state.theme;
       state = newGameState(roomCode);
       state.players = players;
       state.ttsDisplay = keepTts;
+      state.theme = keepTheme;
       clearError();
       save();
     } catch (err) {
@@ -1464,7 +1474,32 @@ function renderHome(prefillRoom = '', prefillMode = 'player') {
   });
 }
 
+function applyTheme() {
+  if (!document.body) return;
+  const ny = state?.theme === 'newyear';
+  document.body.classList.toggle('newyear', !!ny);
+  let snow = document.getElementById('snow');
+  if (ny && !snow) {
+    snow = document.createElement('div');
+    snow.id = 'snow';
+    for (let i = 0; i < 42; i += 1) {
+      const flake = document.createElement('span');
+      flake.textContent = '❄';
+      flake.style.left = `${Math.random() * 100}vw`;
+      flake.style.fontSize = `${10 + Math.random() * 18}px`;
+      flake.style.animationDuration = `${7 + Math.random() * 9}s`;
+      flake.style.animationDelay = `${-Math.random() * 12}s`;
+      flake.style.opacity = `${0.35 + Math.random() * 0.6}`;
+      snow.appendChild(flake);
+    }
+    document.body.appendChild(snow);
+  } else if (!ny && snow) {
+    snow.remove();
+  }
+}
+
 function render() {
+  applyTheme();
   if (mode === 'host' && state) renderHost();
   else if (mode === 'display') renderDisplay();
   else if (mode === 'player') renderPlayer();

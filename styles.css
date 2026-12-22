@@ -214,3 +214,46 @@ div.price-cell { display: flex; align-items: center; justify-content: center; }
 
 .player-rules { text-align: center; color: #9db8ff; font-size: 14px; line-height: 1.5;
   padding: 10px 8px 18px; }
+
+
+/* ---------- новогодняя тема ---------- */
+body.newyear {
+  background: radial-gradient(1200px 800px at 50% -10%, #14532d 0%, #0a2e1a 55%, #04170d 100%);
+}
+body.newyear::before {
+  content: ''; position: fixed; top: 0; left: 0; right: 0; height: 26px; z-index: 45;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 12px 12px, #ff5a4d 6px, transparent 7px),
+    radial-gradient(circle at 42px 12px, #ffd34d 6px, transparent 7px),
+    radial-gradient(circle at 72px 12px, #4dd08a 6px, transparent 7px),
+    radial-gradient(circle at 102px 12px, #4da3ff 6px, transparent 7px);
+  background-size: 120px 26px; background-repeat: repeat-x;
+  filter: drop-shadow(0 0 6px rgba(255, 211, 77, .8));
+}
+#snow { position: fixed; inset: 0; z-index: 44; pointer-events: none; overflow: hidden; }
+#snow span {
+  position: absolute; top: -40px; color: #fff;
+  animation-name: snowfall; animation-timing-function: linear; animation-iteration-count: infinite;
+}
+@keyframes snowfall {
+  0% { transform: translate3d(0, -40px, 0) rotate(0deg); }
+  100% { transform: translate3d(4vw, 110vh, 0) rotate(320deg); }
+}
+body.newyear .panel { background: rgba(4, 32, 18, .72); border-color: #b8860b; }
+body.newyear .panel h3, body.newyear .host-top .title { color: #ffd34d; text-shadow: 0 0 12px rgba(255,211,77,.45); }
+body.newyear .host-top .meta, body.newyear .hint, body.newyear .player-rules { color: #bfe8cc; }
+body.newyear .theme-cell {
+  background: linear-gradient(180deg, #7d1a10, #4d0f08); border-color: #d9a514; color: #ffe9a8;
+}
+body.newyear .price-cell {
+  background: linear-gradient(180deg, #14532d, #0a2e1a); border-color: #2e7d4f; color: #ffd34d;
+}
+body.newyear .price-cell.used { background: rgba(4, 23, 13, .8); color: #2e5c40; border-color: #173d28; }
+body.newyear .overlay {
+  background: radial-gradient(1000px 700px at 50% 0%, #14532d 0%, #0a2e1a 60%, #04170d 100%);
+}
+body.newyear .final-theme { background: linear-gradient(180deg, #7d1a10, #4d0f08); border-color: #d9a514; }
+body.newyear .btn-blue { background: #14532d; border-color: #2e7d4f; }
+body.newyear .player-row { border-bottom-color: #1d4d30; }
+body.newyear .q-media img { border-color: #d9a514; }
