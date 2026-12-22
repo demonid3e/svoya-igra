@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.4.6';
-import { demoPack } from './demo-pack.js?v=0.4.6';
+import { firebaseConfig } from './firebase-config.js?v=0.4.7';
+import { demoPack } from './demo-pack.js?v=0.4.7';
 
-const VERSION = '0.4.6';
+const VERSION = '0.4.7';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 const ROOM_IDLE_MS = 20 * 60 * 1000; // комната закрывается после 20 минут без активности
@@ -1815,7 +1815,10 @@ async function keepAwake() {
   try { await navigator.wakeLock?.request('screen'); } catch { /* не критично */ }
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && mode !== 'home') keepAwake();
+  if (document.visibilityState === 'visible' && mode !== 'home') {
+    keepAwake();
+    render(); // фоновая вкладка могла проспать конец блокировки фальстарта
+  }
 });
 
 // Голоса подгружаются асинхронно: перерисовать список, когда появятся.
