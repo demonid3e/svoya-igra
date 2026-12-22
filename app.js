@@ -1,0 +1,1036 @@
+import { firebaseConfig } from './firebase-config.js?v=0.1.0';
+import { demoPack } from './demo-pack.js?v=0.1.0';
+
+const VERSION = '0.1.0';
+const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
+const appEl = document.getElementById('app');
+const connPill = document.getElementById('connPill');
+const errorBar = document.getElementById('errorBar');
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const clampInt = (v, min, max) => Math.max(min, Math.min(max, Math.round(Number(v) || 0)));
+
+function showError(msg) {
+  errorBar.textContent = msg;
+  errorBar.hidden = false;
+}
+function clearError() { errorBar.hidden = true; }
+window.addEventListener('error', (e) => showError('Ошибка: ' + (e.message || 'неизвестная')));
+window.addEventListener('unhandledrejection', (e) => showError('Ошибка: ' + (e.reason?.message || e.reason || 'неизвестная')));
+
+function setConn(text, cls) {
+  connPill.textContent = text;
+  connPill.className = 'conn-pill' + (cls ? ' ' + cls : '');
+}
+
+/* ================= transport ================= */
+
+const firebaseReady = firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith('YOUR_')
+  && /firebasedatabase\.app|firebaseio\.com/.test(firebaseConfig.databaseURL || '');
+
+class FirebaseTransport {
+  constructor() { this.db = null; this.mods = null; }
+  async init() {
+    const V = '10.13.2';
+    const [appMod, authMod, dbMod] = await Promise.all([
+      import(`https://www.gstatic.com/firebasejs/${V}/firebase-app.js`),
+      import(`https://www.gstatic.com/firebasejs/${V}/firebase-auth.js`),
+      import(`https://www.gstatic.com/firebasejs/${V}/firebase-database.js`)
+    ]);
+    this.mods = dbMod;
+    const app = appMod.initializeApp(firebaseConfig);
+    await authMod.signInAnonymously(authMod.getAuth(app));
+    this.db = dbMod.getDatabase(app);
+    dbMod.onValue(dbMod.ref(this.db, '.info/connected'), (snap) => {
+      if (snap.val()) setConn('Firebase: подключено', 'ok');
+      else setConn('Firebase: нет соединения', 'bad');
+    });
+  }
+  ref(path) { return this.mods.ref(this.db, path); }
+  async createRoom(code, state) {
+    await this.mods.remove(this.ref(`rooms/${code}`));
+    await this.mods.set(this.ref(`rooms/${code}/state`), state);
+  }
+  watchState(code, cb) {
+    this.mods.onValue(this.ref(`rooms/${code}/state`), (snap) => cb(snap.val()),
+      (err) => showError('Firebase: ' + err.message));
+  }
+  async writeState(code, state) {
+    await this.mods.set(this.ref(`rooms/${code}/state`), state);
+  }
+  async sendAction(code, action) {
+    await this.mods.push(this.ref(`rooms/${code}/actions`),
+      { ...action, ts: this.mods.serverTimestamp() });
+  }
+  watchActions(code, cb) {
+    this.mods.onChildAdded(this.ref(`rooms/${code}/actions`),
+      (snap) => cb(snap.key, snap.val()),
+      (err) => showError('Firebase: ' + err.message));
+  }
+  async deleteAction(code, id) {
+    try { await this.mods.remove(this.ref(`rooms/${code}/actions/${id}`)); } catch { /* уже удалено */ }
+  }
+}
+
+// Демо-режим без Firebase: синхронизация только между вкладками одного браузера.
+class LocalTransport {
+  constructor() { this.timers = []; }
+  async init() { setConn('Демо-режим: один браузер', 'bad'); }
+  stateKey(code) { return `si_room_${code}_state`; }
+  actionsKey(code) { return `si_room_${code}_actions`; }
+  readState(code) {
+    try { return JSON.parse(localStorage.getItem(this.stateKey(code))); } catch { return null; }
+  }
+  async createRoom(code, state) {
+    localStorage.removeItem(this.actionsKey(code));
+    localStorage.setItem(this.stateKey(code), JSON.stringify(state));
+  }
+  watchState(code, cb) {
+    let last = '';
+    const tick = () => {
+      const raw = localStorage.getItem(this.stateKey(code)) || '';
+      if (raw !== last) { last = raw; cb(raw ? JSON.parse(raw) : null); }
+    };
+    tick();
+    this.timers.push(setInterval(tick, 400));
+  }
+  async writeState(code, state) {
+    localStorage.setItem(this.stateKey(code), JSON.stringify(state));
+  }
+  async sendAction(code, action) {
+    const list = JSON.parse(localStorage.getItem(this.actionsKey(code)) || '[]');
+    list.push({ id: uid(), ...action, ts: Date.now() });
+    localStorage.setItem(this.actionsKey(code), JSON.stringify(list));
+  }
+  watchActions(code, cb) {
+    const seen = new Set();
+    const tick = () => {
+      const list = JSON.parse(localStorage.getItem(this.actionsKey(code)) || '[]');
+      for (const a of list) {
+        if (!seen.has(a.id)) { seen.add(a.id); cb(a.id, a); }
+      }
+    };
+    tick();
+    this.timers.push(setInterval(tick, 300));
+  }
+  async deleteAction(code, id) {
+    const list = JSON.parse(localStorage.getItem(this.actionsKey(code)) || '[]')
+      .filter((a) => a.id !== id);
+    localStorage.setItem(this.actionsKey(code), JSON.stringify(list));
+  }
+}
+
+const transport = firebaseReady ? new FirebaseTransport() : new LocalTransport();
+let transportReady = null;
+function ensureTransport() {
+  if (!transportReady) {
+    transportReady = transport.init().catch((err) => {
+      showError('Не удалось подключиться: ' + err.message
+        + (firebaseReady ? ' Проверь конфиг Firebase и правила базы.' : ''));
+      throw err;
+    });
+  }
+  return transportReady;
+}
+
+/* ================= shared state ================= */
+
+let mode = 'home';           // home | host | player
+let roomCode = '';
+let state = null;            // состояние комнаты (пишет только ведущий)
+let pack = null;             // пакет вопросов (только у ведущего)
+let answerVisible = false;
+let buzzSent = false;
+let lastBuzzedBy = null;
+
+const playerId = (() => {
+  let id = localStorage.getItem('si_player_id');
+  if (!id) { id = uid(); localStorage.setItem('si_player_id', id); }
+  return id;
+})();
+
+function playersList() {
+  if (!state?.players) return [];
+  return Object.entries(state.players)
+    .map(([id, p]) => ({ id, ...p }))
+    .sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+}
+function playerName(id) { return state?.players?.[id]?.name || 'Игрок'; }
+function priceFor(round, qIdx) { return (qIdx + 1) * 100 * round; }
+function cellKey(round, tIdx, qIdx) { return `r${round}-t${tIdx}-q${qIdx}`; }
+function boardComplete() {
+  if (!state) return false;
+  for (let t = 0; t < 6; t++) for (let q = 0; q < 5; q++) {
+    if (!state.used?.[cellKey(state.round, t, q)]) return false;
+  }
+  return true;
+}
+function winner() {
+  const list = playersList();
+  if (!list.length) return null;
+  return list.reduce((best, p) => (p.score > best.score ? p : best), list[0]);
+}
+
+function beep(freq = 880, ms = 220) {
+  try {
+    const ctx = beep.ctx || (beep.ctx = new (window.AudioContext || window.webkitAudioContext)());
+    if (ctx.state === 'suspended') ctx.resume();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.18, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + ms / 1000);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + ms / 1000);
+  } catch { /* звук не критичен, статус виден на экране */ }
+}
+
+// Таймер на экране: только отображение, состояние не пишет.
+setInterval(() => {
+  document.querySelectorAll('[data-deadline]').forEach((el) => {
+    const left = Math.max(0, Math.ceil((Number(el.dataset.deadline) - Date.now()) / 1000));
+    el.textContent = left + ' c';
+    el.classList.toggle('low', left <= 5);
+  });
+}, 250);
+
+function scoresHtml(highlightId) {
+  const list = playersList();
+  if (!list.length) return '<p class="hint">Пока никого нет. Игроки заходят по QR-коду или коду комнаты.</p>';
+  return list.map((p) => `
+    <div class="player-row ${p.id === highlightId ? 'buzzed' : ''}">
+      <span class="dot" style="background:${esc(p.color)}"></span>
+      <span class="pname">${esc(p.name)}</span>
+      <span class="pscore">${p.score}</span>
+      ${mode === 'host' ? `<span class="score-btns">
+        <button data-action="score" data-id="${p.id}" data-delta="-100" title="−100">−</button>
+        <button data-action="score" data-id="${p.id}" data-delta="100" title="+100">+</button>
+      </span>` : ''}
+    </div>`).join('');
+}
+
+/* ================= host ================= */
+
+function loadPack() {
+  try {
+    const raw = localStorage.getItem('si_pack');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (validatePack(parsed) === true) return parsed;
+    }
+  } catch { /* битый пакет не трогаем молча: ниже демо, ошибка видна при импорте */ }
+  return demoPack;
+}
+
+function validatePack(p) {
+  if (!p || !Array.isArray(p.rounds) || !p.rounds.length) return 'нет rounds';
+  for (const [ri, round] of p.rounds.entries()) {
+    if (!Array.isArray(round.themes) || round.themes.length !== 6) {
+      return `раунд ${ri + 1}: нужно ровно 6 тем`;
+    }
+    for (const theme of round.themes) {
+      if (!theme.name || !Array.isArray(theme.questions) || theme.questions.length !== 5) {
+        return `тема «${theme.name || '?'}»: нужно ровно 5 вопросов`;
+      }
+      for (const q of theme.questions) {
+        if (!q.q || !q.a) return `тема «${theme.name}»: у вопроса нет q или a`;
+      }
+    }
+  }
+  if (!Array.isArray(p.final) || p.final.length !== 7) return 'финал: нужно ровно 7 тем';
+  for (const f of p.final) if (!f.theme || !f.q || !f.a) return 'финал: у темы нет theme, q или a';
+  return true;
+}
+
+function newGameState(code) {
+  return {
+    version: VERSION,
+    code,
+    phase: 'lobby',
+    round: 1,
+    roundsTotal: pack.rounds.length,
+    themes: pack.rounds[0].themes.map((t) => t.name),
+    packName: pack.name || 'Пакет без названия',
+    players: {},
+    used: {},
+    current: null,
+    final: null,
+    message: 'Ожидание игроков',
+    createdAt: Date.now()
+  };
+}
+
+async function save() {
+  state.updatedAt = Date.now();
+  render();
+  try {
+    await transport.writeState(roomCode, state);
+  } catch (err) {
+    showError('Не удалось сохранить состояние: ' + err.message);
+  }
+}
+
+async function startHost() {
+  clearError();
+  mode = 'host';
+  pack = loadPack();
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  roomCode = Array.from({ length: 6 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
+  state = newGameState(roomCode);
+  render();
+  await ensureTransport();
+  await transport.createRoom(roomCode, state);
+  transport.watchActions(roomCode, handleAction);
+  render();
+}
+
+function handleAction(id, action) {
+  if (!action || mode !== 'host' || !state) return;
+  const pid = action.playerId;
+  let changed = false;
+
+  if (action.type === 'join' && pid) {
+    const name = String(action.name || 'Игрок').slice(0, 24);
+    if (!state.players[pid]) {
+      if (Object.keys(state.players).length >= 6) {
+        transport.deleteAction(roomCode, id);
+        return;
+      }
+      state.players[pid] = {
+        name,
+        color: COLORS[Object.keys(state.players).length % COLORS.length],
+        score: 0,
+        joinedAt: Date.now()
+      };
+    } else {
+      state.players[pid].name = name;
+    }
+    changed = true;
+  } else if (action.type === 'buzz' && state.players[pid]) {
+    const c = state.current;
+    if (state.phase === 'question' && c?.buzzOpen && !c.buzzedBy && !c.excluded?.[pid]) {
+      c.buzzedBy = pid;
+      c.buzzOpen = false;
+      c.deadline = Date.now() + 30000;
+      state.phase = 'buzzed';
+      beep(880, 260);
+      changed = true;
+    }
+  } else if (action.type === 'auctionBet' && state.players[pid] && state.phase === 'auction') {
+    const maxBet = Math.max(state.current.price, state.players[pid].score);
+    state.current.bets[pid] = clampInt(action.bet, state.current.price, maxBet);
+    changed = true;
+  } else if (action.type === 'finalBet' && state.phase === 'finalBet'
+      && state.final?.eligible?.includes(pid)) {
+    state.final.bets[pid] = clampInt(action.bet, 0, Math.max(0, state.players[pid].score));
+    changed = true;
+  } else if (action.type === 'finalAnswer' && state.phase === 'finalQuestion'
+      && state.final?.eligible?.includes(pid)) {
+    state.final.answers[pid] = String(action.answer || '').slice(0, 200);
+    changed = true;
+  }
+
+  transport.deleteAction(roomCode, id);
+  if (changed) save();
+}
+
+function currentQuestion() {
+  const c = state?.current;
+  if (!c || !pack) return null;
+  return pack.rounds[c.round - 1]?.themes[c.themeIdx]?.questions[c.qIdx] || null;
+}
+
+function openCell(tIdx, qIdx) {
+  if (state.phase !== 'lobby' && state.phase !== 'board') return;
+  const key = cellKey(state.round, tIdx, qIdx);
+  if (state.used[key]) return;
+  const theme = pack.rounds[state.round - 1].themes[tIdx];
+  const q = theme.questions[qIdx];
+  state.used[key] = true;
+  answerVisible = false;
+  state.current = {
+    round: state.round,
+    themeIdx: tIdx,
+    qIdx,
+    theme: theme.name,
+    question: q.q,
+    type: q.type || 'normal',
+    price: priceFor(state.round, qIdx),
+    buzzOpen: false,
+    buzzedBy: null,
+    assignedTo: null,
+    excluded: {},
+    bets: {},
+    deadline: null
+  };
+  state.phase = q.type === 'cat' ? 'cat' : q.type === 'auction' ? 'auction' : 'question';
+  state.message = '';
+  save();
+}
+
+function closeQuestion(message) {
+  state.current = null;
+  state.phase = 'board';
+  state.message = message || (boardComplete() ? 'Раунд закончен' : '');
+  save();
+}
+
+function judge(correct) {
+  const c = state.current;
+  if (!c) return;
+  const target = c.buzzedBy || c.assignedTo;
+  if (!target) return;
+  const p = state.players[target];
+  if (correct) {
+    p.score += c.price;
+    closeQuestion(`${p.name}: +${c.price}`);
+    return;
+  }
+  p.score -= c.price;
+  if (c.assignedTo) {
+    closeQuestion(`${p.name}: −${c.price}`);
+    return;
+  }
+  c.excluded[target] = true;
+  c.buzzedBy = null;
+  const remaining = playersList().filter((pl) => !c.excluded[pl.id]);
+  if (!remaining.length) {
+    closeQuestion('Никто не ответил верно');
+    return;
+  }
+  state.phase = 'question';
+  c.buzzOpen = true;
+  c.deadline = Date.now() + 20000;
+  save();
+}
+
+function startFinal() {
+  state.current = null;
+  state.phase = 'finalThemes';
+  state.final = {
+    themes: pack.final.map((f) => f.theme),
+    remaining: pack.final.map((_, i) => i),
+    selected: null,
+    question: null,
+    eligible: playersList().filter((p) => p.score > 0).map((p) => p.id),
+    bets: {},
+    answers: {},
+    judged: {},
+    deadline: null
+  };
+  state.message = '';
+  save();
+}
+
+function hostAction(action, el) {
+  const id = el.dataset.id;
+  switch (action) {
+    case 'cell': openCell(Number(el.dataset.t), Number(el.dataset.q)); break;
+    case 'score':
+      if (state.players[id]) { state.players[id].score += Number(el.dataset.delta); save(); }
+      break;
+    case 'start-board':
+      state.phase = 'board'; state.message = ''; save(); break;
+    case 'allow-buzz':
+      state.current.buzzOpen = true;
+      state.current.deadline = Date.now() + 20000;
+      save(); break;
+    case 'judge-correct': judge(true); break;
+    case 'judge-wrong': judge(false); break;
+    case 'skip': closeQuestion('Вопрос пропущен'); break;
+    case 'toggle-answer': answerVisible = !answerVisible; render(); break;
+    case 'cat-assign':
+      state.current.assignedTo = id;
+      state.current.deadline = Date.now() + 30000;
+      state.phase = 'assigned';
+      save(); break;
+    case 'auction-start': {
+      const bets = Object.entries(state.current.bets);
+      if (!bets.length) { showError('Ставок пока нет'); break; }
+      bets.sort((a, b) => b[1] - a[1]);
+      state.current.assignedTo = bets[0][0];
+      state.current.price = bets[0][1];
+      state.current.deadline = Date.now() + 30000;
+      state.phase = 'assigned';
+      save(); break;
+    }
+    case 'next-round':
+      if (state.round < state.roundsTotal) {
+        state.round += 1;
+        state.themes = pack.rounds[state.round - 1].themes.map((t) => t.name);
+        state.phase = 'board';
+        state.message = `Раунд ${state.round}`;
+        save();
+      } else startFinal();
+      break;
+    case 'start-final': startFinal(); break;
+    case 'final-eliminate': {
+      const idx = Number(el.dataset.idx);
+      state.final.remaining = state.final.remaining.filter((i) => i !== idx);
+      if (state.final.remaining.length === 1) {
+        state.final.selected = state.final.remaining[0];
+        state.phase = 'finalBet';
+      }
+      save(); break;
+    }
+    case 'final-question': {
+      const f = pack.final[state.final.selected];
+      state.final.question = f.q;
+      state.final.deadline = Date.now() + 60000;
+      answerVisible = false;
+      state.phase = 'finalQuestion';
+      save(); break;
+    }
+    case 'final-reveal':
+      state.phase = 'finalReveal'; save(); break;
+    case 'final-judge': {
+      const correct = el.dataset.correct === '1';
+      if (state.final.judged[id] !== undefined) break;
+      state.final.judged[id] = correct;
+      const bet = state.final.bets[id] || 0;
+      state.players[id].score += correct ? bet : -bet;
+      if (state.final.eligible.every((pid) => state.final.judged[pid] !== undefined)) {
+        state.phase = 'finished';
+      }
+      save(); break;
+    }
+    case 'reset-game': {
+      const players = state.players;
+      Object.values(players).forEach((p) => { p.score = 0; });
+      state = newGameState(roomCode);
+      state.players = players;
+      state.phase = 'board';
+      save(); break;
+    }
+    case 'copy-link': {
+      const url = joinUrl();
+      navigator.clipboard?.writeText(url)
+        .then(() => { el.textContent = 'Ссылка скопирована'; })
+        .catch(() => showError('Не удалось скопировать. Ссылка: ' + url));
+      break;
+    }
+    case 'import-pack': document.getElementById('packFile')?.click(); break;
+    case 'use-demo':
+      localStorage.removeItem('si_pack');
+      pack = demoPack;
+      state = newGameState(roomCode);
+      save(); break;
+    case 'export-template': {
+      const blob = new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'svoya-igra-pack.json';
+      a.click();
+      URL.revokeObjectURL(a.href);
+      break;
+    }
+  }
+}
+
+function joinUrl() {
+  return `${location.origin}${location.pathname}?mode=player&room=${roomCode}`;
+}
+
+function renderHost() {
+  const list = playersList();
+  const inQuestion = ['question', 'buzzed', 'cat', 'auction', 'assigned'].includes(state.phase);
+  const inFinal = state.phase.startsWith('final') || state.phase === 'finished';
+
+  const boardRows = [0, 1, 2, 3, 4].map((qIdx) => `
+    <div class="board-row">
+      ${state.themes.map((_, tIdx) => {
+        const used = state.used[cellKey(state.round, tIdx, qIdx)];
+        return `<button class="price-cell ${used ? 'used' : ''}" data-action="cell"
+          data-t="${tIdx}" data-q="${qIdx}" ${used ? 'disabled' : ''}>
+          ${used ? '—' : priceFor(state.round, qIdx)}</button>`;
+      }).join('')}
+    </div>`).join('');
+
+  appEl.innerHTML = `
+  <div class="host">
+    <div class="host-top">
+      <span class="title">Своя игра</span>
+      <span class="meta">Раунд ${state.round} из ${state.roundsTotal} · ${esc(state.packName)} · комната ${esc(roomCode)}</span>
+      ${state.message ? `<span class="meta">${esc(state.message)}</span>` : ''}
+    </div>
+    <div class="host-main">
+      <div class="board">
+        <div class="board-row">${state.themes.map((t) => `<div class="theme-cell">${esc(t)}</div>`).join('')}</div>
+        ${boardRows}
+      </div>
+      <div class="side">
+        <div class="panel">
+          <h3>Игроки</h3>
+          ${scoresHtml(state.current?.buzzedBy || state.current?.assignedTo)}
+        </div>
+        <div class="panel">
+          <h3>Подключение</h3>
+          <div class="room-code">${esc(roomCode)}</div>
+          <div id="qr"></div>
+          <div class="join-url">${esc(joinUrl())}</div>
+          <div class="stack" style="margin-top:10px">
+            <button class="btn-blue" data-action="copy-link">Скопировать ссылку для игроков</button>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>Ведущий</h3>
+          <div class="stack">
+            ${state.phase === 'lobby' ? '<button class="btn-gold" data-action="start-board">Начать игру</button>' : ''}
+            ${boardComplete() && state.phase === 'board' && state.round < state.roundsTotal
+              ? `<button class="btn-gold" data-action="next-round">Раунд ${state.round + 1}</button>` : ''}
+            ${boardComplete() && state.phase === 'board' && state.round >= state.roundsTotal
+              ? '<button class="btn-gold" data-action="start-final">Финальный раунд</button>' : ''}
+            ${state.phase === 'board' && !boardComplete() && state.round < state.roundsTotal
+              ? `<button class="btn-blue" data-action="next-round">Пропустить к раунду ${state.round + 1}</button>` : ''}
+            ${state.phase === 'board' && !boardComplete() && state.round >= state.roundsTotal
+              ? '<button class="btn-blue" data-action="start-final">Пропустить к финалу</button>' : ''}
+            <button class="btn-blue" data-action="import-pack">Импорт пакета вопросов (JSON)</button>
+            <button class="btn-blue" data-action="export-template">Скачать текущий пакет</button>
+            <button class="btn-blue" data-action="use-demo">Вернуть демо-пакет</button>
+            <button class="btn-red" data-action="reset-game">Новая игра (счета в ноль)</button>
+          </div>
+          <p class="hint" style="margin-top:10px">Пакет хранится только на этом устройстве.
+          Ответы игрокам не отправляются.</p>
+          <input type="file" id="packFile" accept="application/json,.json" hidden>
+        </div>
+      </div>
+    </div>
+  </div>
+  ${inQuestion ? hostQuestionHtml() : ''}
+  ${inFinal ? hostFinalHtml() : ''}`;
+
+  const qrEl = document.getElementById('qr');
+  if (qrEl && window.QRCode) {
+    try {
+      new window.QRCode(qrEl, { text: joinUrl(), width: 180, height: 180, correctLevel: window.QRCode.CorrectLevel.M });
+    } catch { qrEl.innerHTML = '<p class="hint">QR не построился — продиктуй код комнаты.</p>'; }
+  } else if (qrEl) {
+    qrEl.innerHTML = '<p class="hint">QR недоступен офлайн — продиктуй код комнаты.</p>';
+  }
+
+  const fileInput = document.getElementById('packFile');
+  fileInput?.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const verdict = validatePack(parsed);
+      if (verdict !== true) throw new Error(verdict);
+      localStorage.setItem('si_pack', JSON.stringify(parsed));
+      pack = parsed;
+      const players = state.players;
+      state = newGameState(roomCode);
+      state.players = players;
+      clearError();
+      save();
+    } catch (err) {
+      showError('Пакет не импортирован: ' + err.message);
+    }
+  });
+}
+
+function hostQuestionHtml() {
+  const c = state.current;
+  const q = currentQuestion();
+  const answer = q?.a || '';
+  let status = '';
+  let controls = '';
+
+  if (state.phase === 'cat') {
+    status = 'Кот в мешке! Кому отдать вопрос?';
+    controls = `<div class="assign-grid">${playersList().map((p) =>
+      `<button style="background:${esc(p.color)}" data-action="cat-assign" data-id="${p.id}">${esc(p.name)}</button>`).join('')}</div>`;
+  } else if (state.phase === 'auction') {
+    const bets = Object.entries(c.bets);
+    status = bets.length
+      ? 'Ставки: ' + bets.map(([pid, bet]) => `${esc(playerName(pid))} — ${bet}`).join(' · ')
+      : 'Вопрос-аукцион: игроки делают ставки с телефонов';
+    controls = `<div class="q-controls">
+      <button class="btn-gold" data-action="auction-start" ${bets.length ? '' : 'disabled'}>Играет максимальная ставка</button>
+      <button class="btn-red" data-action="skip">Пропустить вопрос</button></div>`;
+  } else if (state.phase === 'question') {
+    status = c.buzzOpen ? 'Кнопки открыты — кто первый?' : 'Прочитай вопрос, затем открой кнопки';
+    controls = `<div class="q-controls">
+      ${c.buzzOpen ? '' : '<button class="btn-gold" data-action="allow-buzz">Можно отвечать!</button>'}
+      <button class="btn-red" data-action="skip">Никто / пропустить</button></div>`;
+  } else if (state.phase === 'buzzed' || state.phase === 'assigned') {
+    const who = c.buzzedBy || c.assignedTo;
+    status = `Отвечает: <span class="who">${esc(playerName(who))}</span>`;
+    controls = `<div class="q-controls">
+      <button class="btn-green" data-action="judge-correct">Верно (+${c.price})</button>
+      <button class="btn-red" data-action="judge-wrong">Неверно (−${c.price})</button>
+      <button class="btn-blue" data-action="skip">Пропустить</button></div>`;
+  }
+
+  const showText = state.phase !== 'cat';
+  return `
+  <div class="overlay">
+    <div class="q-head">
+      <span class="q-theme">${esc(c.theme)}${c.type === 'cat' ? ' · кот в мешке' : c.type === 'auction' ? ' · аукцион' : ''}</span>
+      <span class="q-price">${c.price}</span>
+      ${c.deadline ? `<span class="q-timer" data-deadline="${c.deadline}"></span>` : ''}
+    </div>
+    <div class="q-text">${showText ? esc(c.question) : '🐱'}</div>
+    <div class="q-status">${status}</div>
+    <div class="q-answer">
+      ${answerVisible ? 'Ответ: ' + esc(answer) : ''}
+      <button class="ghost" data-action="toggle-answer">${answerVisible ? 'Скрыть ответ' : 'Показать ответ (только ведущему)'}</button>
+    </div>
+    ${controls}
+  </div>`;
+}
+
+function hostFinalHtml() {
+  const f = state.final;
+  if (!f) return '';
+  let body = '';
+  let controls = '';
+
+  if (state.phase === 'finalThemes') {
+    body = `<div class="final-themes">${f.themes.map((t, i) => {
+      const gone = !f.remaining.includes(i);
+      return `<button data-action="final-eliminate" data-idx="${i}" class="${gone ? 'gone' : ''}" ${gone ? 'disabled' : ''}>${esc(t)}</button>`;
+    }).join('')}</div>`;
+    controls = '<div class="q-status">Игроки по очереди убирают темы. Нажимай тему, которую назвали.</div>';
+  } else if (state.phase === 'finalBet') {
+    const theme = f.themes[f.selected];
+    const bets = Object.entries(f.bets);
+    body = `<div class="q-text">Тема финала: ${esc(theme)}</div>`;
+    controls = `<div class="q-status">${bets.length
+      ? 'Ставки сделаны: ' + bets.map(([pid]) => esc(playerName(pid))).join(', ')
+      : 'Игроки делают ставки с телефонов'}</div>
+      <div class="q-controls"><button class="btn-gold" data-action="final-question">Показать вопрос</button></div>`;
+  } else if (state.phase === 'finalQuestion') {
+    const answered = Object.keys(f.answers);
+    body = `<div class="q-text">${esc(f.question)}</div>`;
+    controls = `<div class="q-status">Ответили: ${answered.length} из ${f.eligible.length}</div>
+      <div class="q-answer">${answerVisible ? 'Ответ: ' + esc(pack.final[f.selected].a) : ''}
+        <button class="ghost" data-action="toggle-answer">${answerVisible ? 'Скрыть ответ' : 'Показать ответ (только ведущему)'}</button></div>
+      <div class="q-controls"><button class="btn-gold" data-action="final-reveal">Показать ответы игроков</button></div>`;
+  } else if (state.phase === 'finalReveal' || state.phase === 'finished') {
+    const rows = f.eligible.map((pid) => {
+      const judged = f.judged[pid];
+      return `<div class="final-answer-row">
+        <span class="fa-name">${esc(playerName(pid))}</span>
+        <span class="fa-text">«${esc(f.answers[pid] || '—')}» · ставка ${f.bets[pid] || 0}</span>
+        ${judged === undefined
+          ? `<button class="btn-green" data-action="final-judge" data-id="${pid}" data-correct="1">Верно</button>
+             <button class="btn-red" data-action="final-judge" data-id="${pid}" data-correct="0">Неверно</button>`
+          : `<span>${judged ? '✅ верно' : '❌ неверно'}</span>`}
+      </div>`;
+    }).join('');
+    body = `<div class="bet-list">
+      <p class="q-answer" style="margin-bottom:12px">Правильный ответ: ${esc(pack.final[f.selected].a)}</p>
+      ${rows}
+      <div style="margin-top:18px">${scoresHtml()}</div>
+      ${state.phase === 'finished' && winner() ? `<div class="winner">🏆 ${esc(winner().name)} — ${winner().score}</div>` : ''}
+    </div>`;
+    controls = state.phase === 'finished'
+      ? '<div class="q-controls"><button class="btn-gold" data-action="reset-game">Новая игра</button></div>'
+      : '';
+  }
+
+  return `
+  <div class="overlay">
+    <div class="q-head">
+      <span class="q-theme">Финальный раунд</span>
+      ${f.deadline && state.phase === 'finalQuestion' ? `<span class="q-timer" data-deadline="${f.deadline}"></span>` : ''}
+    </div>
+    ${body}
+    ${controls}
+  </div>`;
+}
+
+/* ================= player ================= */
+
+async function startPlayer(code, name) {
+  clearError();
+  mode = 'player';
+  roomCode = code.trim().toUpperCase();
+  localStorage.setItem('si_player_name', name);
+  state = null;
+  render();
+  await ensureTransport();
+  transport.watchState(roomCode, (newState) => {
+    state = newState;
+    if (state?.current?.buzzedBy === playerId && lastBuzzedBy !== playerId) {
+      navigator.vibrate?.([80, 40, 80]);
+      beep(1174, 200);
+    }
+    lastBuzzedBy = state?.current?.buzzedBy || null;
+    if (!state?.current?.buzzOpen) buzzSent = false;
+    render();
+  });
+  await transport.sendAction(roomCode, { type: 'join', playerId, name });
+}
+
+async function playerAction(action, el) {
+  try {
+    if (action === 'buzz') {
+      if (buzzSent) return;
+      buzzSent = true;
+      navigator.vibrate?.(40);
+      render();
+      await transport.sendAction(roomCode, { type: 'buzz', playerId });
+    } else if (action === 'auction-bet') {
+      const input = document.getElementById('betInput');
+      await transport.sendAction(roomCode,
+        { type: 'auctionBet', playerId, bet: Number(input?.value) });
+      el.textContent = 'Ставка отправлена';
+    } else if (action === 'final-bet') {
+      const input = document.getElementById('betInput');
+      await transport.sendAction(roomCode,
+        { type: 'finalBet', playerId, bet: Number(input?.value) });
+      el.textContent = 'Ставка отправлена';
+    } else if (action === 'final-answer') {
+      const input = document.getElementById('answerInput');
+      await transport.sendAction(roomCode,
+        { type: 'finalAnswer', playerId, answer: input?.value || '' });
+      el.textContent = 'Ответ отправлен';
+    }
+  } catch (err) {
+    buzzSent = false;
+    showError('Не отправилось: ' + err.message);
+    render();
+  }
+}
+
+function renderPlayer() {
+  // Сохраняем введённый текст при перерисовке от чужих действий.
+  const savedBet = document.getElementById('betInput')?.value;
+  const savedAnswer = document.getElementById('answerInput')?.value;
+
+  if (!state) {
+    appEl.innerHTML = `<div class="home">
+      <h1>Своя игра</h1>
+      <p class="sub">Подключаемся к комнате ${esc(roomCode)}…<br>
+      Если экран не меняется, проверь код комнаты на планшете.</p>
+    </div>`;
+    return;
+  }
+
+  const me = state.players?.[playerId];
+  if (!me) {
+    appEl.innerHTML = `<div class="home">
+      <h1>Своя игра</h1>
+      <p class="sub">Комната ${esc(roomCode)} найдена, ждём подтверждения входа…</p>
+    </div>`;
+    return;
+  }
+
+  const c = state.current;
+  const f = state.final;
+  let status = '';
+  let main = '';
+
+  const buzzButton = (enabled, label, cls = '') =>
+    `<div class="buzz-wrap"><button class="buzz ${cls}" data-action="buzz" ${enabled ? '' : 'disabled'}>${label}</button></div>`;
+
+  switch (state.phase) {
+    case 'lobby':
+      status = 'Ты в игре. Ждём начала.';
+      main = buzzButton(false, 'Жди…');
+      break;
+    case 'board':
+      status = state.message || 'Ведущий выбирает вопрос…';
+      main = buzzButton(false, 'Жди…');
+      break;
+    case 'question': {
+      if (c.excluded?.[playerId]) {
+        status = 'Ты уже отвечал неверно. Этот вопрос — для остальных.';
+        main = buzzButton(false, 'Мимо');
+      } else if (c.buzzOpen) {
+        status = `${esc(c.theme)} · ${c.price}. Жми, если знаешь!`;
+        main = buzzButton(!buzzSent, buzzSent ? 'Нажато…' : 'ОТВЕЧАТЬ!');
+      } else {
+        status = `${esc(c.theme)} · ${c.price}. Слушай вопрос…`;
+        main = buzzButton(false, 'Рано!');
+      }
+      break;
+    }
+    case 'buzzed':
+      if (c.buzzedBy === playerId) {
+        status = 'Ты первый! Отвечай вслух.';
+        main = buzzButton(false, 'Твой ход!', 'won');
+      } else {
+        status = `Отвечает: <span class="who">${esc(playerName(c.buzzedBy))}</span>`;
+        main = buzzButton(false, 'Опоздал');
+      }
+      break;
+    case 'cat':
+      status = 'Кот в мешке! Ведущий решает, кому отдать вопрос…';
+      main = buzzButton(false, 'Кот…');
+      break;
+    case 'assigned':
+      if (c.assignedTo === playerId) {
+        status = 'Вопрос тебе. Отвечай вслух.';
+        main = buzzButton(false, 'Твой ход!', 'won');
+      } else {
+        status = `Отвечает: <span class="who">${esc(playerName(c.assignedTo))}</span>`;
+        main = buzzButton(false, 'Жди…');
+      }
+      break;
+    case 'auction': {
+      const myBet = c.bets?.[playerId];
+      const maxBet = Math.max(c.price, me.score);
+      status = `Вопрос-аукцион. Минимальная ставка ${c.price}, у тебя ${me.score}.`;
+      main = `<div class="player-form">
+        <label>Твоя ставка (от ${c.price} до ${maxBet})
+          <input id="betInput" type="number" inputmode="numeric" min="${c.price}" max="${maxBet}"
+            value="${esc(savedBet ?? myBet ?? c.price)}">
+        </label>
+        <button class="primary" data-action="auction-bet">${myBet ? 'Изменить ставку' : 'Сделать ставку'}</button>
+        ${myBet ? `<p class="hint" style="text-align:center">Твоя ставка: ${myBet}</p>` : ''}
+      </div>`;
+      break;
+    }
+    case 'finalThemes':
+      status = 'Финал! По очереди убирайте темы вслух.';
+      main = buzzButton(false, 'Финал');
+      break;
+    case 'finalBet': {
+      if (!f.eligible.includes(playerId)) {
+        status = 'Счёт не выше нуля — в финале ты зритель.';
+        main = buzzButton(false, 'Финал');
+      } else {
+        const myBet = f.bets?.[playerId];
+        status = `Тема финала: ${esc(f.themes[f.selected])}. У тебя ${me.score}.`;
+        main = `<div class="player-form">
+          <label>Ставка (от 0 до ${me.score})
+            <input id="betInput" type="number" inputmode="numeric" min="0" max="${me.score}"
+              value="${esc(savedBet ?? myBet ?? 0)}">
+          </label>
+          <button class="primary" data-action="final-bet">${myBet !== undefined ? 'Изменить ставку' : 'Сделать ставку'}</button>
+        </div>`;
+      }
+      break;
+    }
+    case 'finalQuestion': {
+      if (!f.eligible.includes(playerId)) {
+        status = 'Финал. Слушай вопрос на планшете.';
+        main = buzzButton(false, 'Финал');
+      } else {
+        const myAnswer = f.answers?.[playerId];
+        status = 'Пиши ответ. Никто не видит его до показа.';
+        main = `<div class="player-form">
+          <label>Твой ответ
+            <input id="answerInput" type="text" autocomplete="off"
+              value="${esc(savedAnswer ?? myAnswer ?? '')}" placeholder="Ответ">
+          </label>
+          <button class="primary" data-action="final-answer">${myAnswer ? 'Изменить ответ' : 'Отправить ответ'}</button>
+          ${f.deadline ? `<p class="hint" style="text-align:center">Осталось: <span data-deadline="${f.deadline}"></span></p>` : ''}
+        </div>`;
+      }
+      break;
+    }
+    case 'finalReveal':
+      status = 'Ведущий показывает ответы на планшете.';
+      main = buzzButton(false, 'Финал');
+      break;
+    case 'finished': {
+      const w = winner();
+      status = '';
+      main = `<div class="winner">🏆 ${esc(w?.name || '')}<br>${w?.score ?? ''}</div>`;
+      break;
+    }
+    default:
+      status = 'Ждём ведущего…';
+      main = buzzButton(false, 'Жди…');
+  }
+
+  appEl.innerHTML = `
+  <div class="player">
+    <div class="player-top">
+      <span class="dot" style="background:${esc(me.color)}"></span>
+      <span class="pname">${esc(me.name)}</span>
+      <span class="pscore">${me.score}</span>
+    </div>
+    <div class="player-status">${status}</div>
+    ${main}
+    <div class="panel scores">
+      <h3>Счёт</h3>
+      ${scoresHtml(c?.buzzedBy || c?.assignedTo)}
+    </div>
+  </div>`;
+}
+
+/* ================= home / render / events ================= */
+
+function renderHome(prefillRoom = '') {
+  const savedName = localStorage.getItem('si_player_name') || '';
+  appEl.innerHTML = `
+  <div class="home">
+    <h1>Своя игра</h1>
+    <p class="sub">Планшет — экран и табло, телефоны — кнопки игроков.
+    ${firebaseReady ? '' : '<br><b>Firebase ещё не настроен:</b> сейчас демо-режим одного браузера (вкладки).'}</p>
+    <div class="choices">
+      <button class="big-choice" data-action="go-host">Экран игры<small>планшет ведущего</small></button>
+      <button class="big-choice" data-action="go-player">Я игрок<small>телефон-кнопка</small></button>
+    </div>
+    <form class="join-form" id="joinForm" ${prefillRoom ? '' : 'hidden'}>
+      <label>Твоё имя
+        <input id="nameInput" type="text" autocomplete="name" maxlength="24"
+          value="${esc(savedName)}" placeholder="Имя" required>
+      </label>
+      <label>Код комнаты
+        <input id="roomInput" type="text" autocomplete="off" maxlength="6"
+          value="${esc(prefillRoom)}" placeholder="Например, K7M2PX" required
+          style="text-transform:uppercase">
+      </label>
+      <button class="primary" type="submit">Войти в игру</button>
+    </form>
+  </div>`;
+
+  document.getElementById('joinForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = document.getElementById('nameInput').value.trim();
+    const code = document.getElementById('roomInput').value.trim();
+    if (name && code) startPlayer(code, name);
+  });
+}
+
+function render() {
+  if (mode === 'host' && state) renderHost();
+  else if (mode === 'player') renderPlayer();
+}
+
+appEl.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-action]');
+  if (!el || el.disabled) return;
+  const action = el.dataset.action;
+  if (action === 'go-host') { startHost(); return; }
+  if (action === 'go-player') {
+    const form = document.getElementById('joinForm');
+    if (form) { form.hidden = false; document.getElementById('nameInput')?.focus(); }
+    return;
+  }
+  if (mode === 'host') hostAction(action, el);
+  else if (mode === 'player') playerAction(action, el);
+});
+
+// Не даём экрану планшета/телефона гаснуть во время игры, где это поддерживается.
+async function keepAwake() {
+  try { await navigator.wakeLock?.request('screen'); } catch { /* не критично */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && mode !== 'home') keepAwake();
+});
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch((err) => {
+    showError('Service worker не зарегистрировался: ' + err.message);
+  });
+}
+
+const params = new URLSearchParams(location.search);
+if (params.get('mode') === 'player') {
+  renderHome((params.get('room') || '').toUpperCase());
+  setConn(firebaseReady ? 'Firebase: готов к подключению' : 'Демо-режим: один браузер', firebaseReady ? '' : 'bad');
+} else {
+  renderHome();
+  setConn(firebaseReady ? 'Firebase: готов к подключению' : 'Демо-режим: один браузер', firebaseReady ? '' : 'bad');
+}
