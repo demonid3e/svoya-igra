@@ -1,7 +1,7 @@
-import { firebaseConfig } from './firebase-config.js?v=0.2.3';
-import { demoPack } from './demo-pack.js?v=0.2.3';
+import { firebaseConfig } from './firebase-config.js?v=0.2.4';
+import { demoPack } from './demo-pack.js?v=0.2.4';
 
-const VERSION = '0.2.3';
+const VERSION = '0.2.4';
 const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
 const appEl = document.getElementById('app');
 const connPill = document.getElementById('connPill');
@@ -213,15 +213,31 @@ function beep(freq = 880, ms = 220) {
 // Озвучка вопросов (TTS). Голос — русский, если устройство его отдаёт.
 const MALE_VOICE_HINTS = ['pavel', 'dmitry', 'dmitri', 'yuri', 'boris', 'male', 'муж', 'павел', 'дмитрий', 'юрий', 'борис'];
 const FEMALE_VOICE_HINTS = ['irina', 'milena', 'svetlana', 'ekaterina', 'female', 'жен', 'ирина', 'милена', 'светлана', 'екатерина'];
+function russianVoices() {
+  try {
+    return speechSynthesis.getVoices().filter((v) => v.lang?.toLowerCase().startsWith('ru'));
+  } catch { return []; }
+}
 function pickRussianVoice() {
   try {
-    const ru = speechSynthesis.getVoices().filter((v) => v.lang?.toLowerCase().startsWith('ru'));
+    const ru = russianVoices();
     if (!ru.length) return null;
+    const chosen = localStorage.getItem('si_voice_name');
+    const manual = chosen && ru.find((v) => v.name === chosen);
+    if (manual) return manual;
     const name = (v) => (v.name || '').toLowerCase();
     return ru.find((v) => MALE_VOICE_HINTS.some((h) => name(v).includes(h)))
       || ru.find((v) => !FEMALE_VOICE_HINTS.some((h) => name(v).includes(h)))
       || ru[0];
   } catch { return null; }
+}
+function voicePickerHtml() {
+  const ru = russianVoices();
+  if (!ru.length) return '<div class="muted">Русские голоса на этом устройстве не найдены</div>';
+  const current = pickRussianVoice()?.name;
+  return '<div class="muted">Голос на этом устройстве (нажми, чтобы послушать и выбрать):</div>'
+    + ru.map((v) => `<button class="${v.name === current ? 'btn-gold' : 'btn-blue'}"
+        data-action="pick-voice" data-name="${esc(v.name)}">${v.name === current ? '✓ ' : ''}${esc(v.name)}</button>`).join('');
 }
 function speak(text) {
   try {
@@ -698,7 +714,7 @@ function renderHost() {
             <button class="${localStorage.getItem('si_tts_host') === '1' ? 'btn-gold' : 'btn-blue'}" data-action="toggle-tts-host">
               🔊 Озвучивать на моём телефоне: ${localStorage.getItem('si_tts_host') === '1' ? 'вкл' : 'выкл'}</button>
             <button class="btn-blue" data-action="tts-test">Проверить звук на этом устройстве</button>
-            <div class="muted">Голос на этом устройстве: ${esc(pickRussianVoice()?.name || 'русский голос не найден')}</div>
+            ${voicePickerHtml()}
           </div>
           <p class="hint" style="margin-top:10px">Вопрос озвучивается при открытии ячейки.
           На планшете звук может потребовать одного касания экрана после входа в дисплей.</p>
@@ -931,6 +947,7 @@ function renderDisplay() {
           <p class="hint" style="text-align:center">Сканируй QR, введи имя — и ты в игре</p>
           <div class="stack" style="margin-top:10px">
             <button class="btn-blue" data-action="tts-test">🔊 Проверить звук</button>
+            ${voicePickerHtml()}
           </div>
         </div>` : ''}
       </div>
@@ -1301,6 +1318,12 @@ appEl.addEventListener('click', (e) => {
     }
     return;
   }
+  if (action === 'pick-voice') {
+    localStorage.setItem('si_voice_name', el.dataset.name || '');
+    speak('Своя игра. Проверка звука. Вопрос за сто.');
+    render();
+    return;
+  }
   if (mode === 'host') hostAction(action, el);
   else if (mode === 'display' && action === 'tts-test') {
     if (!speak('Своя игра. Проверка звука.')) showError('На этом устройстве озвучка недоступна');
@@ -1315,6 +1338,11 @@ async function keepAwake() {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && mode !== 'home') keepAwake();
 });
+
+// Голоса подгружаются асинхронно: перерисовать список, когда появятся.
+if ('speechSynthesis' in window) {
+  speechSynthesis.onvoiceschanged = () => { if (mode === 'host' || mode === 'display') render(); };
+}
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch((err) => {
