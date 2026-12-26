@@ -1,7 +1,8 @@
-import { firebaseConfig } from './firebase-config.js?v=0.4.8';
-import { demoPack } from './demo-pack.js?v=0.4.8';
+import { firebaseConfig } from './firebase-config.js?v=0.4.9';
+import { demoPack } from './demo-pack.js?v=0.4.9';
+import { bundledPacks } from './packs.js?v=0.4.9';
 
-const VERSION = '0.4.8';
+const VERSION = '0.4.9';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 const ROOM_IDLE_MS = 20 * 60 * 1000; // комната закрывается после 20 минут без активности
@@ -953,6 +954,22 @@ function hostAction(action, el) {
         showError('На этом устройстве озвучка недоступна');
       }
       break;
+    case 'use-bundled': {
+      const chosen = bundledPacks[Number(el.dataset.idx)];
+      if (!chosen) break;
+      if (state.phase !== 'lobby' && !confirm(`Загрузить квиз «${chosen.name}»? Текущая игра начнётся заново, игроки сохранятся, счета в ноль.`)) break;
+      pack = chosen;
+      localStorage.setItem('si_pack', JSON.stringify(chosen));
+      const players = state.players;
+      const keepTts = state.ttsDisplay;
+      const keepTheme = state.theme;
+      state = newGameState(roomCode);
+      state.players = players;
+      state.ttsDisplay = keepTts;
+      state.theme = keepTheme;
+      clearMedia();
+      save(); break;
+    }
     case 'import-pack': document.getElementById('packFile')?.click(); break;
     case 'use-demo': {
       if (!confirm('Вернуть демо-пакет? Текущая игра начнётся заново, игроки и счета сохранятся.')) break;
@@ -1038,6 +1055,14 @@ function renderHost() {
             <button class="btn-blue" data-action="copy-link">Ссылка для игроков</button>
           </div>
         </div>
+        ${state.phase === 'lobby' ? `<div class="panel">
+          <h3>🎲 Квиз для игры</h3>
+          <p class="hint" style="margin-bottom:10px">Сейчас: <b>${esc(state.packName)}</b>. Выбери квиз — он загрузится сразу, импорт не нужен.</p>
+          <div class="stack">
+            ${bundledPacks.map((bp, i) => `<button class="${bp.name === state.packName ? 'btn-gold' : 'btn-blue'}" data-action="use-bundled" data-idx="${i}" style="text-align:left">
+              ${i + 1}. ${esc(bp.name)}<br><small style="opacity:.75">${esc(bp.rounds[0].themes.map((t) => t.name).join(' · '))}</small></button>`).join('')}
+          </div>
+        </div>` : ''}
         <div class="panel">
           <h3>Настройки</h3>
           <div class="stack">
