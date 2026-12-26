@@ -1,8 +1,8 @@
-import { firebaseConfig } from './firebase-config.js?v=0.4.9';
-import { demoPack } from './demo-pack.js?v=0.4.9';
-import { bundledPacks } from './packs.js?v=0.4.9';
+import { firebaseConfig } from './firebase-config.js?v=0.5.0';
+import { demoPack } from './demo-pack.js?v=0.5.0';
+import { bundledPacks } from './packs.js?v=0.5.0';
 
-const VERSION = '0.4.9';
+const VERSION = '0.5.0';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 const ROOM_IDLE_MS = 20 * 60 * 1000; // комната закрывается после 20 минут без активности
@@ -1499,6 +1499,18 @@ async function playerAction(action, el) {
   }
 }
 
+function miniBoardHtml() {
+  if (!state?.themes?.length) return '';
+  const c = state.current;
+  const head = state.themes.map((t, tIdx) =>
+    `<div class="mb-theme ${c && c.themeIdx === tIdx ? 'current' : ''}">${esc(t)}</div>`).join('');
+  const rows = [0, 1, 2, 3, 4].map((qIdx) => state.themes.map((_, tIdx) => {
+    const used = state.used?.[cellKey(state.round, tIdx, qIdx)];
+    const current = c && c.themeIdx === tIdx && c.qIdx === qIdx;
+    return `<div class="mb-cell ${used ? 'used' : ''} ${current ? 'current' : ''}">${used && !current ? '—' : priceFor(state.round, qIdx)}</div>`;
+  }).join('')).join('');
+  return `<div class="mini-board">${head}${rows}</div>`;
+}
 function renderPlayer() {
   // Сохраняем введённый текст при перерисовке от чужих действий.
   const savedBet = document.getElementById('betInput')?.value;
@@ -1675,6 +1687,7 @@ function renderPlayer() {
       <span class="pscore">${me.score}</span>
     </div>
     <div class="player-status">${status}</div>
+    ${state.phase.startsWith('final') || state.phase === 'finished' ? '' : miniBoardHtml()}
     ${main}
     <div class="panel scores">
       <h3>Счёт</h3>

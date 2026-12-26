@@ -287,3 +287,12 @@ body.newyear .q-media img { border-color: #d9a514; }
 .reaction { padding:6px 14px; border-radius:999px; font-size:20px; font-weight:700;
   background:rgba(255,255,255,.12); color:#cfe0ff; }
 .reaction.first { background:rgba(245,179,1,.3); color:#ffe27a; }
+
+.mini-board { display:grid; grid-template-columns:repeat(6,1fr); gap:4px; margin:10px 0; }
+.mb-theme { font-size:11px; font-weight:800; text-transform:uppercase; text-align:center;
+  padding:6px 2px; border-radius:8px; background:rgba(255,255,255,.14); color:#dbe7ff;
+  overflow-wrap:anywhere; line-height:1.15; }
+.mb-cell { font-size:15px; font-weight:800; text-align:center; padding:5px 0;
+  border-radius:8px; background:rgba(20,60,160,.55); color:#ffe27a; }
+.mb-cell.used { background:rgba(255,255,255,.06); color:rgba(255,255,255,.3); }
+.mb-theme.current, .mb-cell.current { outline:2px solid #f5b301; outline-offset:-2px; }
