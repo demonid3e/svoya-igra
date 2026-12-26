@@ -1,8 +1,8 @@
-import { firebaseConfig } from './firebase-config.js?v=0.5.0';
-import { demoPack } from './demo-pack.js?v=0.5.0';
-import { bundledPacks } from './packs.js?v=0.5.0';
+import { firebaseConfig } from './firebase-config.js?v=0.5.1';
+import { demoPack } from './demo-pack.js?v=0.5.1';
+import { bundledPacks } from './packs.js?v=0.5.1';
 
-const VERSION = '0.5.0';
+const VERSION = '0.5.1';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 const ROOM_IDLE_MS = 20 * 60 * 1000; // комната закрывается после 20 минут без активности
@@ -40,7 +40,7 @@ function renderHostPassword() {
 }
 const PLAYER_ICONS = ['🤡','🐸','🦄','🐙','🦖','🍕','🚀','🐱','🦉','🐷',
   '🦊','🐼','🦁','🐯','🐵','🦜','🐢','🦩','🍩','👽'];
-const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43'];
+const COLORS = ['#ff5a4d', '#ffd34d', '#4dd08a', '#4da3ff', '#c77dff', '#ff9f43', '#ff6fb5', '#4dd0d0', '#a3d94d', '#ffffff'];
 const appEl = document.getElementById('app');
 const connPill = document.getElementById('connPill');
 const errorBar = document.getElementById('errorBar');
@@ -632,7 +632,7 @@ function handleAction(id, action) {
     const name = String(action.name || 'Игрок').slice(0, 24);
     const icon = PLAYER_ICONS.includes(action.icon) ? action.icon : '🐸';
     if (!state.players[pid]) {
-      if (Object.keys(state.players).length >= 6) {
+      if (Object.keys(state.players).length >= 10) {
         transport.deleteAction(roomCode, id);
         return;
       }
