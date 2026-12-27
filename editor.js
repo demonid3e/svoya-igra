@@ -1,4 +1,4 @@
-import { demoPack } from './demo-pack.js?v=0.5.2';
+import { demoPack } from './demo-pack.js?v=0.5.3';
 
 const appEl = document.getElementById('editorApp');
 const errorBar = document.getElementById('errorBar');
