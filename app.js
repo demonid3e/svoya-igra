@@ -1,11 +1,11 @@
-import { firebaseConfig } from './firebase-config.js?v=0.5.1';
-import { demoPack } from './demo-pack.js?v=0.5.1';
-import { bundledPacks } from './packs.js?v=0.5.1';
+import { firebaseConfig } from './firebase-config.js?v=0.5.2';
+import { demoPack } from './demo-pack.js?v=0.5.2';
+import { bundledPacks } from './packs.js?v=0.5.2';
 
-const VERSION = '0.5.1';
+const VERSION = '0.5.2';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
-const ROOM_IDLE_MS = 20 * 60 * 1000; // комната закрывается после 20 минут без активности
+const ROOM_IDLE_MS = 60 * 60 * 1000; // закрывается только лобби после 60 минут без активности; начатая игра не закрывается
 function hostUnlocked() {
   try { return sessionStorage.getItem('si_host_unlocked') === '1'; } catch { return false; }
 }
@@ -739,13 +739,15 @@ function openCell(tIdx, qIdx) {
 }
 
 function roomIdle() {
-  return !!state && state.phase !== 'closed' && state.updatedAt
+  // Только лобби: начатая игра (со счетами) не закрывается по простою —
+  // перерыв на ужин/полночь не должен терять игру.
+  return !!state && state.phase === 'lobby' && state.updatedAt
     && Date.now() - state.updatedAt > ROOM_IDLE_MS;
 }
 function closedHtml() {
   return `<div class="home">
     <h1>Своя игра</h1>
-    <p class="sub">Комната ${esc(roomCode)} закрыта: 20 минут без активности.</p>
+    <p class="sub">Комната ${esc(roomCode)} закрыта: 60 минут без активности в лобби.</p>
     <div class="choices">
       <button class="big-choice" data-action="go-home">На главный экран</button>
     </div>
@@ -755,7 +757,7 @@ function closeRoomIdle() {
   if (mode !== 'host' || !state || state.phase === 'closed') return;
   state.phase = 'closed';
   state.current = null;
-  state.message = 'Комната закрыта: 20 минут без активности';
+  state.message = 'Комната закрыта: 60 минут без активности в лобби';
   clearMedia();
   try { localStorage.removeItem('si_host_session'); } catch { /* не критично */ }
   save();
