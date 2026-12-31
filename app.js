@@ -1,8 +1,8 @@
-import { firebaseConfig } from './firebase-config.js?v=0.5.7';
-import { demoPack } from './demo-pack.js?v=0.5.7';
-import { bundledPacks } from './packs.js?v=0.5.7';
+import { firebaseConfig } from './firebase-config.js?v=0.5.8';
+import { demoPack } from './demo-pack.js?v=0.5.8';
+import { bundledPacks } from './packs.js?v=0.5.8';
 
-const VERSION = '0.5.7';
+const VERSION = '0.5.8';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 const BUZZ_SYNC_MS = 700; // синхронное открытие кнопок у всех игроков
@@ -673,11 +673,13 @@ function handleAction(id, action) {
       c.reactions[pid] = Date.now() - c.buzzOpenAt;
       changed = true;
     }
-  } else if (action.type === 'auctionBet' && state.players[pid] && state.phase === 'auction') {
-    const maxBet = Math.max(state.current.price, state.players[pid].score);
+  } else if (action.type === 'auctionBet' && state.players[pid] && state.phase === 'auction'
+      && (!state.current.tieOnly || state.current.tieOnly.includes(pid))) {
+    const minBet = state.current.minBet || state.current.price;
+    const maxBet = Math.max(minBet, state.players[pid].score);
     const prev = hostSecrets.auctionBets[pid];
     hostSecrets.auctionBets[pid] = {
-      bet: clampInt(action.bet, state.current.price, maxBet),
+      bet: clampInt(action.bet, minBet, maxBet),
       ts: prev?.ts || Date.now()
     };
     if (!state.current.betBy.includes(pid)) state.current.betBy.push(pid);
@@ -881,8 +883,31 @@ function hostAction(action, el) {
       const bets = Object.entries(hostSecrets.auctionBets);
       if (!bets.length) { showError('Ставок пока нет'); break; }
       bets.sort((a, b) => (b[1].bet - a[1].bet) || (a[1].ts - b[1].ts));
+      const top = bets[0][1].bet;
+      const tied = bets.filter(([, v]) => v.bet === top).map(([pid]) => pid);
+      if (tied.length > 1 && !state.current.tie) {
+        state.current.tie = tied;
+        state.current.tieBet = top;
+        save(); break;
+      }
       state.current.assignedTo = bets[0][0];
-      state.current.price = bets[0][1].bet;
+      state.current.price = top;
+      state.current.deadline = Date.now() + 30000;
+      state.phase = 'assigned';
+      save(); break;
+    }
+    case 'auction-rebid': {
+      const c = state.current;
+      c.minBet = (c.tieBet || c.price) + 100;
+      c.tieOnly = c.tie;
+      c.tie = null;
+      c.betBy = [];
+      hostSecrets.auctionBets = {};
+      save(); break;
+    }
+    case 'auction-pick': {
+      state.current.assignedTo = id;
+      state.current.price = state.current.tieBet || state.current.price;
       state.current.deadline = Date.now() + 30000;
       state.phase = 'assigned';
       save(); break;
@@ -1173,9 +1198,17 @@ function hostQuestionHtml() {
     status = bets.length
       ? 'Ставки: ' + bets.map(([pid, bet]) => `${esc(playerName(pid))} — ${bet}`).join(' · ')
       : 'Вопрос-аукцион: игроки делают ставки с телефонов';
-    controls = `<div class="q-controls">
-      <button class="btn-gold" data-action="auction-start" ${bets.length ? '' : 'disabled'}>Играет максимальная ставка</button>
-      <button class="btn-red" data-action="skip">Пропустить вопрос</button></div>`;
+    if (c.tie?.length > 1) {
+      status = `Ничья: ${c.tie.map((pid) => esc(playerName(pid))).join(' и ')} поставили по ${c.tieBet}. Переторжка или назначь игрока.`;
+      controls = `<div class="q-controls">
+        <button class="btn-gold" data-action="auction-rebid">Переторжка: минимум ${c.tieBet + 100}</button>
+        ${c.tie.map((pid) => `<button class="btn-blue" data-action="auction-pick" data-id="${pid}">Играет ${esc(playerName(pid))}</button>`).join('')}
+        <button class="btn-red" data-action="skip">Пропустить вопрос</button></div>`;
+    } else {
+      controls = `<div class="q-controls">
+        <button class="btn-gold" data-action="auction-start" ${bets.length ? '' : 'disabled'}>Играет максимальная ставка</button>
+        <button class="btn-red" data-action="skip">Пропустить вопрос</button></div>`;
+    }
   } else if (state.phase === 'question') {
     const earlyNames = Object.keys(c.early || {}).map((pid) => playerName(pid));
     status = (c.buzzOpen ? 'Кнопки открыты — кто первый?' : 'Прочитай вопрос, затем открой кнопки')
@@ -1655,17 +1688,26 @@ function renderPlayer() {
       }
       break;
     case 'auction': {
-      const myBet = myLocal.auctionBet;
-      const maxBet = Math.max(c.price, me.score);
-      status = `Вопрос-аукцион. Минимальная ставка ${c.price}, у тебя ${me.score}.`;
-      main = `<div class="player-form">
-        <label>Твоя ставка (от ${c.price} до ${maxBet})
-          <input id="betInput" type="number" inputmode="numeric" min="${c.price}" max="${maxBet}"
-            value="${esc(savedBet ?? myBet ?? c.price)}">
-        </label>
-        <button class="primary" data-action="auction-bet">${myBet ? 'Изменить ставку' : 'Сделать ставку'}</button>
-        ${myBet ? `<p class="hint" style="text-align:center">Твоя ставка: ${myBet}</p>` : ''}
-      </div>`;
+      const minBet = c.minBet || c.price;
+      const myBet = myLocal.auctionBet && myLocal.auctionBet >= minBet ? myLocal.auctionBet : null;
+      const maxBet = Math.max(minBet, me.score);
+      if (c.tie?.length > 1) {
+        status = `Ничья по ${c.tieBet}! Ведущий решает: переторжка или назначение.`;
+        main = buzzButton(false, 'Ничья…');
+      } else if (c.tieOnly && !c.tieOnly.includes(playerId)) {
+        status = 'Переторжка между игроками с равной ставкой. Ты в этом вопросе не участвуешь.';
+        main = buzzButton(false, 'Жди…');
+      } else {
+        status = `Вопрос-аукцион${c.tieOnly ? ' — переторжка' : ''}. Минимальная ставка ${minBet}, у тебя ${me.score}.`;
+        main = `<div class="player-form">
+          <label>Твоя ставка (от ${minBet} до ${maxBet})
+            <input id="betInput" type="number" inputmode="numeric" min="${minBet}" max="${maxBet}"
+              value="${esc(savedBet ?? myBet ?? minBet)}">
+          </label>
+          <button class="primary" data-action="auction-bet">${myBet ? 'Изменить ставку' : 'Сделать ставку'}</button>
+          ${myBet ? `<p class="hint" style="text-align:center">Твоя ставка: ${myBet}</p>` : ''}
+        </div>`;
+      }
       break;
     }
     case 'finalThemes':
