@@ -1,10 +1,11 @@
-import { firebaseConfig } from './firebase-config.js?v=0.5.5';
-import { demoPack } from './demo-pack.js?v=0.5.5';
-import { bundledPacks } from './packs.js?v=0.5.5';
+import { firebaseConfig } from './firebase-config.js?v=0.5.6';
+import { demoPack } from './demo-pack.js?v=0.5.6';
+import { bundledPacks } from './packs.js?v=0.5.6';
 
-const VERSION = '0.5.5';
+const VERSION = '0.5.6';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
+const BUZZ_SYNC_MS = 700; // синхронное открытие кнопок у всех игроков
 const ROOM_IDLE_MS = 60 * 60 * 1000; // закрывается только лобби после 60 минут без активности; начатая игра не закрывается
 function hostUnlocked() {
   try { return sessionStorage.getItem('si_host_unlocked') === '1'; } catch { return false; }
@@ -650,7 +651,7 @@ function handleAction(id, action) {
     changed = true;
   } else if (action.type === 'buzz' && state.players[pid]) {
     const c = state.current;
-    if (state.phase === 'question' && c && !c.buzzOpen && !c.excluded?.[pid] && !c.early?.[pid]) {
+    if (state.phase === 'question' && c && (!c.buzzOpen || (c.buzzOpenAt && Date.now() < c.buzzOpenAt)) && !c.excluded?.[pid] && !c.early?.[pid]) {
       // Фальстарт: нажал до «Можно отвечать!» — блокировка после открытия.
       c.early = c.early || {};
       c.early[pid] = Date.now();
@@ -811,7 +812,7 @@ function judge(correct) {
   }
   state.phase = 'question';
   c.buzzOpen = true;
-  c.buzzOpenAt = Date.now();
+  c.buzzOpenAt = Date.now() + BUZZ_SYNC_MS;
   c.reactionMs = null;
   c.reactions = {};
   c.early = {};
@@ -859,7 +860,7 @@ function hostAction(action, el) {
       state.phase = 'board'; state.message = ''; save(); break;
     case 'allow-buzz':
       state.current.buzzOpen = true;
-      state.current.buzzOpenAt = Date.now();
+      state.current.buzzOpenAt = Date.now() + BUZZ_SYNC_MS;
       state.current.deadline = Date.now() + 20000;
       save(); break;
     case 'judge-correct': judge(true); break;
@@ -1606,6 +1607,13 @@ function renderPlayer() {
           status = `${esc(c.theme)} · ${c.price}. Жми, если знаешь!`;
           main = buzzButton(!buzzSent, buzzSent ? 'Нажато…' : 'ОТВЕЧАТЬ!', buzzSent ? '' : 'go');
         }
+      } else if (c.buzzOpen && c.buzzOpenAt && Date.now() < c.buzzOpenAt) {
+        status = `${esc(c.theme)} · ${c.price}. Приготовься…`;
+        main = `<div class="buzz-wrap"><button class="buzz locking" disabled
+          data-lock-from="${c.buzzOpenAt - BUZZ_SYNC_MS}" data-lock-until="${c.buzzOpenAt}">
+          <span class="lock-fill"></span>
+          <span class="lock-label">…</span>
+        </button></div>`;
       } else if (c.buzzOpen) {
         status = `${esc(c.theme)} · ${c.price}. Жми, если знаешь!`;
         main = buzzButton(!buzzSent, buzzSent ? 'Нажато…' : 'ОТВЕЧАТЬ!', buzzSent ? '' : 'go');
