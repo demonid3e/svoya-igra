@@ -1,8 +1,8 @@
-import { firebaseConfig } from './firebase-config.js?v=0.5.3';
-import { demoPack } from './demo-pack.js?v=0.5.3';
-import { bundledPacks } from './packs.js?v=0.5.3';
+import { firebaseConfig } from './firebase-config.js?v=0.5.4';
+import { demoPack } from './demo-pack.js?v=0.5.4';
+import { bundledPacks } from './packs.js?v=0.5.4';
 
-const VERSION = '0.5.3';
+const VERSION = '0.5.4';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 const ROOM_IDLE_MS = 60 * 60 * 1000; // закрывается только лобби после 60 минут без активности; начатая игра не закрывается
