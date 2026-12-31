@@ -1,8 +1,8 @@
-import { firebaseConfig } from './firebase-config.js?v=0.6.0';
-import { demoPack } from './demo-pack.js?v=0.6.0';
-import { bundledPacks } from './packs.js?v=0.6.0';
+import { firebaseConfig } from './firebase-config.js?v=0.6.1';
+import { demoPack } from './demo-pack.js?v=0.6.1';
+import { bundledPacks } from './packs.js?v=0.6.1';
 
-const VERSION = '0.6.0';
+const VERSION = '0.6.1';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 const BUZZ_SYNC_MS = 700; // синхронное открытие кнопок у всех игроков
@@ -270,6 +270,7 @@ function normalizeState(st) {
   if (!st) return st;
   st.players = st.players || {};
   st.used = st.used || {};
+  st.history = st.history || [];
   if (st.current) {
     st.current.bets = st.current.bets || {};
     st.current.excluded = st.current.excluded || {};
@@ -511,6 +512,7 @@ function newGameState(code) {
     ttsDisplay: false,
     theme: 'classic',
     lastResult: null,
+    history: [],
     createdAt: Date.now(),
     updatedAt: Date.now()
   };
@@ -770,12 +772,18 @@ setInterval(() => {
   else if ((mode === 'display' || mode === 'player') && roomIdle()) render();
 }, 30000);
 
+function logHistory(text) {
+  state.history = state.history || [];
+  state.history.unshift({ ts: Date.now(), text });
+  state.history = state.history.slice(0, 120);
+}
 function closeQuestion(message) {
   const c = state.current;
   const pq = c ? pack?.rounds[c.round - 1]?.themes[c.themeIdx]?.questions[c.qIdx] : null;
   state.current = null;
   clearMedia();
   state.message = message || (boardComplete() ? 'Раунд закончен' : '');
+  if (c) logHistory(`${c.theme} · ${c.price} — ${state.message}. Ответ: ${pq?.a || '—'}`);
   if (c && pq?.a) {
     // Показываем правильный ответ на планшете, пока ведущий не нажмёт «Дальше».
     state.reveal = { theme: c.theme, price: c.price, question: c.question, answer: pq.a, message: state.message };
@@ -797,12 +805,12 @@ function judge(correct) {
   playResultSound(correct);
   if (correct) {
     p.score += c.price;
-    closeQuestion(`${p.name}: +${c.price}`);
+    closeQuestion(`${p.name}: верно, +${c.price}${c.reactionMs != null ? ` (⚡ ${c.reactionMs} мс)` : ''}`);
     return;
   }
   p.score -= c.price;
   if (c.assignedTo) {
-    closeQuestion(`${p.name}: −${c.price}`);
+    closeQuestion(`${p.name}: неверно, −${c.price}`);
     return;
   }
   c.excluded[target] = true;
@@ -812,6 +820,7 @@ function judge(correct) {
     closeQuestion('Никто не ответил верно');
     return;
   }
+  logHistory(`${c.theme} · ${c.price} — ${p.name}: неверно, −${c.price}${c.reactionMs != null ? ` (⚡ ${c.reactionMs} мс)` : ''}. Кнопки открыты для остальных`);
   state.phase = 'question';
   c.buzzOpen = true;
   c.buzzOpenAt = Date.now() + BUZZ_SYNC_MS;
@@ -874,6 +883,7 @@ function hostAction(action, el) {
       save(); break;
     case 'toggle-answer': answerVisible = !answerVisible; render(); break;
     case 'cat-assign':
+      logHistory(`Кот в мешке (${state.current.theme} · ${state.current.price}) отдан: ${playerName(id)}`);
       state.current.assignedTo = id;
       state.current.deadline = Date.now() + 30000;
       state.phase = 'assigned';
@@ -884,6 +894,7 @@ function hostAction(action, el) {
       if (!c.highBy) { showError('Ставок пока нет'); break; }
       c.assignedTo = c.highBy;
       c.price = c.highBet;
+      logHistory(`Аукцион ${c.theme}: продано ${playerName(c.highBy)} за ${c.highBet}`);
       c.deadline = Date.now() + 30000;
       state.phase = 'assigned';
       save(); break;
@@ -929,6 +940,7 @@ function hostAction(action, el) {
       playResultSound(correct);
       const bet = hostSecrets.finalBets[id] ?? state.final.bets[id] ?? 0;
       state.players[id].score += correct ? bet : -bet;
+      logHistory(`Финал — ${playerName(id)}: «${hostSecrets.finalAnswers[id] || state.final.answers[id] || '—'}», ставка ${bet}, ${correct ? 'верно +' + bet : 'неверно −' + bet}`);
       if (state.final.eligible.every((pid) => state.final.judged[pid] !== undefined)) {
         state.phase = 'finished';
       }
@@ -1059,6 +1071,12 @@ function renderHost() {
         <div class="panel">
           <h3>Игроки</h3>
           ${scoresHtml(state.current?.buzzedBy || state.current?.assignedTo)}
+        </div>
+        <div class="panel">
+          <h3>📜 История ответов</h3>
+          ${(state.history || []).length
+            ? `<div class="history">${state.history.map((h) => `<div class="history-row"><span class="history-time">${new Date(h.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</span> ${esc(h.text)}</div>`).join('')}</div>`
+            : '<p class="hint">Пока пусто. Здесь будут все ответы, ставки и результаты.</p>'}
         </div>
         <div class="panel">
           <h3>Подключение</h3>

@@ -300,3 +300,7 @@ body.newyear .q-media img { border-color: #d9a514; }
 
 .reveal-answer { margin-top:18px; font-size:30px; text-align:center; color:#cfe0ff; line-height:1.35; }
 .reveal-answer b { color:#7be495; font-size:40px; }
+
+.history { max-height:320px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; }
+.history-row { font-size:14px; line-height:1.35; padding:7px 9px; border-radius:9px; background:rgba(255,255,255,.07); }
+.history-time { opacity:.65; font-weight:700; margin-right:4px; }
