@@ -1,8 +1,8 @@
-import { firebaseConfig } from './firebase-config.js?v=0.5.4';
-import { demoPack } from './demo-pack.js?v=0.5.4';
-import { bundledPacks } from './packs.js?v=0.5.4';
+import { firebaseConfig } from './firebase-config.js?v=0.5.5';
+import { demoPack } from './demo-pack.js?v=0.5.5';
+import { bundledPacks } from './packs.js?v=0.5.5';
 
-const VERSION = '0.5.4';
+const VERSION = '0.5.5';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 3000; // штраф за фальстарт
 const ROOM_IDLE_MS = 60 * 60 * 1000; // закрывается только лобби после 60 минут без активности; начатая игра не закрывается
@@ -219,7 +219,7 @@ let mode = 'home';           // home | host | player
 let roomCode = '';
 let state = null;            // состояние комнаты (пишет только ведущий)
 let pack = null;             // пакет вопросов (только у ведущего)
-let answerVisible = false;
+let answerVisible = true;
 let buzzSent = false;
 let lastBuzzedBy = null;
 let currentMedia = null; // {key, image, audio} текущего вопроса (дисплей/игроки)
@@ -710,7 +710,7 @@ function openCell(tIdx, qIdx) {
   const theme = pack.rounds[state.round - 1].themes[tIdx];
   const q = theme.questions[qIdx];
   state.used[key] = true;
-  answerVisible = false;
+  answerVisible = true;
   state.current = {
     round: state.round,
     themeIdx: tIdx,
@@ -768,10 +768,19 @@ setInterval(() => {
 }, 30000);
 
 function closeQuestion(message) {
+  const c = state.current;
+  const pq = c ? pack?.rounds[c.round - 1]?.themes[c.themeIdx]?.questions[c.qIdx] : null;
   state.current = null;
   clearMedia();
-  state.phase = 'board';
   state.message = message || (boardComplete() ? 'Раунд закончен' : '');
+  if (c && pq?.a) {
+    // Показываем правильный ответ на планшете, пока ведущий не нажмёт «Дальше».
+    state.reveal = { theme: c.theme, price: c.price, question: c.question, answer: pq.a, message: state.message };
+    state.phase = 'reveal';
+  } else {
+    state.reveal = null;
+    state.phase = 'board';
+  }
   save();
 }
 
@@ -856,6 +865,10 @@ function hostAction(action, el) {
     case 'judge-correct': judge(true); break;
     case 'judge-wrong': judge(false); break;
     case 'skip': closeQuestion('Вопрос пропущен'); break;
+    case 'reveal-next':
+      state.reveal = null;
+      state.phase = 'board';
+      save(); break;
     case 'toggle-answer': answerVisible = !answerVisible; render(); break;
     case 'cat-assign':
       state.current.assignedTo = id;
@@ -897,7 +910,7 @@ function hostAction(action, el) {
       state.final.question = f.q;
       state.final.mediaKey = publishMedia(f);
       state.final.deadline = Date.now() + 60000;
-      answerVisible = false;
+      answerVisible = true;
       state.phase = 'finalQuestion';
       if (localStorage.getItem('si_tts_host') === '1') speak(f.q);
       save(); break;
@@ -1106,6 +1119,7 @@ function renderHost() {
     </div>
   </div>
   ${inQuestion ? hostQuestionHtml() : ''}
+  ${state.phase === 'reveal' ? revealHtml(true) : ''}
   ${inFinal ? hostFinalHtml() : ''}`;
 
   const qrEl = document.getElementById('qr');
@@ -1342,6 +1356,7 @@ function renderDisplay() {
     </div>
   </div>
   ${inQuestion ? displayQuestionHtml() : ''}
+  ${state.phase === 'reveal' ? revealHtml(false) : ''}
   ${inFinal ? displayFinalHtml() : ''}`;
 
   const qrEl = document.getElementById('qr');
@@ -1354,6 +1369,21 @@ function renderDisplay() {
   }
 }
 
+function revealHtml(withButton) {
+  const r = state.reveal;
+  if (!r) return '';
+  return `
+  <div class="overlay">
+    <div class="q-head">
+      <span class="q-theme">${esc(r.theme)}</span>
+      <span class="q-price">${r.price}</span>
+    </div>
+    <div class="q-text">${esc(r.question)}</div>
+    <div class="q-status">${esc(r.message || '')}</div>
+    <div class="reveal-answer">Правильный ответ:<br><b>${esc(r.answer)}</b></div>
+    ${withButton ? '<div class="q-controls"><button class="btn-gold" data-action="reveal-next">Дальше →</button></div>' : ''}
+  </div>`;
+}
 function displayQuestionHtml() {
   const c = state.current;
   let status = '';
@@ -1598,6 +1628,10 @@ function renderPlayer() {
           + (c.reactionMs != null ? ` · ⚡ ${c.reactionMs} мс` : '') + reactionHtml(c);
         main = buzzButton(true, 'Опоздал');
       }
+      break;
+    case 'reveal':
+      status = `${esc(state.reveal?.message || '')}<br>Правильный ответ: <b>${esc(state.reveal?.answer || '')}</b>`;
+      main = buzzButton(false, 'Жди…');
       break;
     case 'cat':
       status = 'Кот в мешке! Ведущий решает, кому отдать вопрос…';

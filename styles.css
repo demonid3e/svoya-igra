@@ -296,3 +296,6 @@ body.newyear .q-media img { border-color: #d9a514; }
   border-radius:8px; background:rgba(20,60,160,.55); color:#ffe27a; }
 .mb-cell.used { background:rgba(255,255,255,.06); color:rgba(255,255,255,.3); }
 .mb-theme.current, .mb-cell.current { outline:2px solid #f5b301; outline-offset:-2px; }
+
+.reveal-answer { margin-top:18px; font-size:30px; text-align:center; color:#cfe0ff; line-height:1.35; }
+.reveal-answer b { color:#7be495; font-size:40px; }
