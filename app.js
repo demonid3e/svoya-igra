@@ -1,8 +1,8 @@
-import { firebaseConfig } from './firebase-config.js?v=0.6.5';
-import { demoPack } from './demo-pack.js?v=0.6.5';
-import { bundledPacks } from './packs.js?v=0.6.5';
+import { firebaseConfig } from './firebase-config.js?v=0.6.6';
+import { demoPack } from './demo-pack.js?v=0.6.6';
+import { bundledPacks } from './packs.js?v=0.6.6';
 
-const VERSION = '0.6.5';
+const VERSION = '0.6.6';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 2000; // штраф за фальстарт
 const BUZZ_SYNC_MS = 300; // синхронное открытие кнопок у всех игроков
@@ -1543,9 +1543,9 @@ async function playerAction(action, el) {
       render();
       await transport.sendAction(roomCode, { type: 'buzz', playerId });
     } else if (action === 'choose-cell') {
-      playerAction({ type: 'chooseCell', playerId, t: Number(el.dataset.t), q: Number(el.dataset.q) });
+      await transport.sendAction(roomCode, { type: 'chooseCell', playerId, t: Number(el.dataset.t), q: Number(el.dataset.q) });
     } else if (action === 'auction-bid') {
-      playerAction({ type: 'auctionBet', playerId, bet: Number(el.dataset.amount) });
+      await transport.sendAction(roomCode, { type: 'auctionBet', playerId, bet: Number(el.dataset.amount) });
     } else if (action === 'auction-bet') {
       const input = document.getElementById('betInput');
       myLocal.auctionBet = Number(input?.value);
