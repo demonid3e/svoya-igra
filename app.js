@@ -1,10 +1,10 @@
-import { firebaseConfig } from './firebase-config.js?v=0.6.3';
-import { demoPack } from './demo-pack.js?v=0.6.3';
-import { bundledPacks } from './packs.js?v=0.6.3';
+import { firebaseConfig } from './firebase-config.js?v=0.6.4';
+import { demoPack } from './demo-pack.js?v=0.6.4';
+import { bundledPacks } from './packs.js?v=0.6.4';
 
-const VERSION = '0.6.3';
+const VERSION = '0.6.4';
 const HOST_PASSWORD = 'admin';
-const EARLY_BUZZ_LOCK_MS = 1000; // штраф за фальстарт
+const EARLY_BUZZ_LOCK_MS = 2000; // штраф за фальстарт
 const BUZZ_SYNC_MS = 300; // синхронное открытие кнопок у всех игроков
 const ROOM_IDLE_MS = 60 * 60 * 1000; // закрывается только лобби после 60 минут без активности; начатая игра не закрывается
 function hostUnlocked() {
@@ -1203,7 +1203,7 @@ function hostQuestionHtml() {
   } else if (state.phase === 'question') {
     const earlyNames = Object.keys(c.early || {}).map((pid) => playerName(pid));
     status = (c.buzzOpen ? 'Кнопки открыты — кто первый?' : 'Прочитай вопрос, затем открой кнопки')
-      + (earlyNames.length ? `<br>Фальстарт: ${esc(earlyNames.join(', '))} — блокировка 1 сек` : '');
+      + (earlyNames.length ? `<br>Фальстарт: ${esc(earlyNames.join(', '))} — блокировка 2 сек` : '');
     controls = `<div class="q-controls">
       <button class="btn-red" data-action="skip">Никто / пропустить</button></div>`;
   } else if (state.phase === 'buzzed' || state.phase === 'assigned') {
@@ -1417,7 +1417,7 @@ function displayQuestionHtml() {
   } else if (state.phase === 'question') {
     const earlyNames = Object.keys(c.early || {}).map((pid) => playerName(pid));
     status = (c.buzzOpen ? 'Кнопки открыты — кто первый?' : 'Слушайте вопрос…')
-      + (earlyNames.length ? `<br>Фальстарт: ${esc(earlyNames.join(', '))} — блокировка 1 сек` : '');
+      + (earlyNames.length ? `<br>Фальстарт: ${esc(earlyNames.join(', '))} — блокировка 2 сек` : '');
   } else {
     const who = c.buzzedBy || c.assignedTo;
     status = `Отвечает: <span class="who">${esc(playerName(who))}</span>`
@@ -1640,10 +1640,10 @@ function renderPlayer() {
         status = `${esc(c.theme)} · ${c.price}. Жми, если знаешь!`;
         main = buzzButton(!buzzSent, buzzSent ? 'Нажато…' : 'ОТВЕЧАТЬ!', buzzSent ? '' : 'go');
       } else if (c.early?.[playerId]) {
-        status = 'Рано нажал! После открытия кнопок — блокировка 1 сек.';
+        status = 'Рано нажал! После открытия кнопок — блокировка 2 сек.';
         main = `<div class="buzz-wrap"><button class="buzz early" disabled>Фальстарт!</button></div>`;
       } else {
-        status = `${esc(c.theme)} · ${c.price}. Слушай вопрос… Рано нажмёшь — блокировка 1 сек.`;
+        status = `${esc(c.theme)} · ${c.price}. Слушай вопрос… Рано нажмёшь — блокировка 2 сек.`;
         main = buzzButton(true, 'Жди…');
       }
       break;
@@ -1765,7 +1765,7 @@ function renderPlayer() {
       ${scoresHtml(c?.buzzedBy || c?.assignedTo)}
     </div>
     <div class="player-rules">🔴 красная — жди &nbsp;·&nbsp; 🟢 зелёная — жми!<br>
-    Рано нажал — блокировка 1 секунда. Верно: +цена, неверно: −цена.</div>
+    Рано нажал — блокировка 2 секунды. Верно: +цена, неверно: −цена.</div>
   </div>`;
 }
 
