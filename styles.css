@@ -304,3 +304,6 @@ body.newyear .q-media img { border-color: #d9a514; }
 .history { max-height:320px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; }
 .history-row { font-size:14px; line-height:1.35; padding:7px 9px; border-radius:9px; background:rgba(255,255,255,.07); }
 .history-time { opacity:.65; font-weight:700; margin-right:4px; }
+
+.mb-cell.choose { border:2px solid #f5b301; cursor:pointer; font-family:inherit; }
+.mb-cell.choose:active { background:#f5b301; color:#201600; }

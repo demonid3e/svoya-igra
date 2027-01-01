@@ -1,8 +1,8 @@
-import { firebaseConfig } from './firebase-config.js?v=0.6.4';
-import { demoPack } from './demo-pack.js?v=0.6.4';
-import { bundledPacks } from './packs.js?v=0.6.4';
+import { firebaseConfig } from './firebase-config.js?v=0.6.5';
+import { demoPack } from './demo-pack.js?v=0.6.5';
+import { bundledPacks } from './packs.js?v=0.6.5';
 
-const VERSION = '0.6.4';
+const VERSION = '0.6.5';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 2000; // штраф за фальстарт
 const BUZZ_SYNC_MS = 300; // синхронное открытие кнопок у всех игроков
@@ -519,6 +519,7 @@ function newGameState(code) {
     theme: 'classic',
     lastResult: null,
     history: [],
+    chooserId: null,
     createdAt: Date.now(),
     updatedAt: Date.now()
   };
@@ -657,6 +658,10 @@ function handleAction(id, action) {
       state.players[pid].icon = icon;
     }
     changed = true;
+  } else if (action.type === 'chooseCell' && state.players[pid]
+      && state.phase === 'board' && state.chooserId === pid) {
+    openCell(Number(action.t), Number(action.q));
+    changed = false; // openCell сам сохраняет
   } else if (action.type === 'buzz' && state.players[pid]) {
     const c = state.current;
     if (state.phase === 'question' && c && (!c.buzzOpen || (c.buzzOpenAt && serverNow() < c.buzzOpenAt)) && !c.excluded?.[pid] && !c.early?.[pid]) {
@@ -811,6 +816,7 @@ function judge(correct) {
   playResultSound(correct);
   if (correct) {
     p.score += c.price;
+    state.chooserId = target;
     closeQuestion(`${p.name}: верно, +${c.price}${c.reactionMs != null ? ` (⚡ ${c.reactionMs} мс)` : ''}`);
     return;
   }
@@ -870,6 +876,10 @@ function hostAction(action, el) {
   const id = el.dataset.id;
   switch (action) {
     case 'cell': openCell(Number(el.dataset.t), Number(el.dataset.q)); break;
+    case 'set-chooser':
+      state.chooserId = id;
+      state.message = `Выбирает вопрос: ${playerName(id)}`;
+      save(); break;
     case 'score':
       if (state.players[id]) { state.players[id].score += Number(el.dataset.delta); save(); }
       break;
@@ -1077,6 +1087,12 @@ function renderHost() {
         <div class="panel">
           <h3>Игроки</h3>
           ${scoresHtml(state.current?.buzzedBy || state.current?.assignedTo)}
+        </div>
+        <div class="panel">
+          <h3>🎯 Кто выбирает вопрос</h3>
+          <p class="hint" style="margin-bottom:8px">Сейчас: <b>${state.chooserId ? esc(playerName(state.chooserId)) : 'ведущий'}</b>. После верного ответа выбирает ответивший; назначить вручную:</p>
+          <div class="assign-grid">${playersList().map((pl) =>
+            `<button style="background:${esc(pl.color)}" data-action="set-chooser" data-id="${pl.id}">${esc(pl.icon || '')} ${esc(pl.name)}</button>`).join('')}</div>
         </div>
         <div class="panel">
           <h3>📜 История ответов</h3>
@@ -1526,6 +1542,8 @@ async function playerAction(action, el) {
       navigator.vibrate?.(40);
       render();
       await transport.sendAction(roomCode, { type: 'buzz', playerId });
+    } else if (action === 'choose-cell') {
+      playerAction({ type: 'chooseCell', playerId, t: Number(el.dataset.t), q: Number(el.dataset.q) });
     } else if (action === 'auction-bid') {
       playerAction({ type: 'auctionBet', playerId, bet: Number(el.dataset.amount) });
     } else if (action === 'auction-bet') {
@@ -1559,10 +1577,14 @@ function miniBoardHtml() {
   const c = state.current;
   const head = state.themes.map((t, tIdx) =>
     `<div class="mb-theme ${c && c.themeIdx === tIdx ? 'current' : ''}">${esc(t)}</div>`).join('');
+  const canChoose = state.phase === 'board' && state.chooserId === playerId;
   const rows = [0, 1, 2, 3, 4].map((qIdx) => state.themes.map((_, tIdx) => {
     const used = state.used?.[cellKey(state.round, tIdx, qIdx)];
     const current = c && c.themeIdx === tIdx && c.qIdx === qIdx;
-    return `<div class="mb-cell ${used ? 'used' : ''} ${current ? 'current' : ''}">${used && !current ? '—' : priceFor(state.round, qIdx)}</div>`;
+    const label = used && !current ? '—' : priceFor(state.round, qIdx);
+    return canChoose && !used
+      ? `<button class="mb-cell choose" data-action="choose-cell" data-t="${tIdx}" data-q="${qIdx}">${label}</button>`
+      : `<div class="mb-cell ${used ? 'used' : ''} ${current ? 'current' : ''}">${label}</div>`;
   }).join('')).join('');
   return `<div class="mini-board">${head}${rows}</div>`;
 }
@@ -1604,7 +1626,9 @@ function renderPlayer() {
       main = buzzButton(false, 'Жди…');
       break;
     case 'board':
-      status = state.message || 'Ведущий выбирает вопрос…';
+      status = state.chooserId === playerId
+        ? '🎯 Твой ход: выбери тему и цену на доске выше!'
+        : (state.chooserId ? `Выбирает вопрос: ${esc(playerName(state.chooserId))}` : (state.message || 'Ведущий выбирает вопрос…'));
       main = buzzButton(false, 'Жди…');
       break;
     case 'question': {
