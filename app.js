@@ -1,8 +1,8 @@
-import { firebaseConfig } from './firebase-config.js?v=0.6.2';
-import { demoPack } from './demo-pack.js?v=0.6.2';
-import { bundledPacks } from './packs.js?v=0.6.2';
+import { firebaseConfig } from './firebase-config.js?v=0.6.3';
+import { demoPack } from './demo-pack.js?v=0.6.3';
+import { bundledPacks } from './packs.js?v=0.6.3';
 
-const VERSION = '0.6.2';
+const VERSION = '0.6.3';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 1000; // штраф за фальстарт
 const BUZZ_SYNC_MS = 300; // синхронное открытие кнопок у всех игроков
@@ -87,6 +87,10 @@ class FirebaseTransport {
       : await authMod.signInAnonymously(auth);
     this.uid = cred.user.uid;
     this.db = dbMod.getDatabase(app);
+    this.serverOffset = 0;
+    dbMod.onValue(dbMod.ref(this.db, '.info/serverTimeOffset'), (snap) => {
+      this.serverOffset = snap.val() || 0;
+    });
     dbMod.onValue(dbMod.ref(this.db, '.info/connected'), (snap) => {
       if (snap.val()) setConn('Firebase: подключено', 'ok');
       else setConn('Firebase: нет соединения', 'bad');
@@ -201,6 +205,8 @@ class LocalTransport {
 }
 
 const transport = firebaseReady ? new FirebaseTransport() : new LocalTransport();
+// Общее серверное время: часы телефонов могут расходиться на секунды.
+function serverNow() { return Date.now() + (transport.serverOffset || 0); }
 let transportReady = null;
 function ensureTransport() {
   if (!transportReady) {
@@ -653,16 +659,16 @@ function handleAction(id, action) {
     changed = true;
   } else if (action.type === 'buzz' && state.players[pid]) {
     const c = state.current;
-    if (state.phase === 'question' && c && (!c.buzzOpen || (c.buzzOpenAt && Date.now() < c.buzzOpenAt)) && !c.excluded?.[pid] && !c.early?.[pid]) {
+    if (state.phase === 'question' && c && (!c.buzzOpen || (c.buzzOpenAt && serverNow() < c.buzzOpenAt)) && !c.excluded?.[pid] && !c.early?.[pid]) {
       // Фальстарт: нажал до «Можно отвечать!» — блокировка после открытия.
       c.early = c.early || {};
       c.early[pid] = Date.now();
       changed = true;
     } else if (state.phase === 'question' && c?.buzzOpen && !c.buzzedBy && !c.excluded?.[pid]
-        && !(c.early?.[pid] && c.buzzOpenAt && Date.now() < c.buzzOpenAt + EARLY_BUZZ_LOCK_MS)) {
+        && !(c.early?.[pid] && c.buzzOpenAt && serverNow() < c.buzzOpenAt + EARLY_BUZZ_LOCK_MS)) {
       c.buzzedBy = pid;
       c.buzzOpen = false;
-      c.reactionMs = c.buzzOpenAt ? Date.now() - c.buzzOpenAt : null;
+      c.reactionMs = c.buzzOpenAt ? serverNow() - c.buzzOpenAt : null;
       c.reactions = c.reactions || {};
       c.reactions[pid] = c.reactionMs;
       c.deadline = Date.now() + 30000;
@@ -672,7 +678,7 @@ function handleAction(id, action) {
     } else if (state.phase === 'buzzed' && c?.buzzOpenAt && !c.excluded?.[pid]
         && c.reactions && c.reactions[pid] === undefined) {
       // Остальные тоже нажимают: фиксируем их время реакции для табло.
-      c.reactions[pid] = Date.now() - c.buzzOpenAt;
+      c.reactions[pid] = serverNow() - c.buzzOpenAt;
       changed = true;
     }
   } else if (action.type === 'auctionBet' && state.players[pid] && state.phase === 'auction') {
@@ -823,7 +829,7 @@ function judge(correct) {
   logHistory(`${c.theme} · ${c.price} — ${p.name}: неверно, −${c.price}${c.reactionMs != null ? ` (⚡ ${c.reactionMs} мс)` : ''}. Кнопки открыты для остальных`);
   state.phase = 'question';
   c.buzzOpen = true;
-  c.buzzOpenAt = Date.now() + BUZZ_SYNC_MS;
+  c.buzzOpenAt = serverNow() + BUZZ_SYNC_MS;
   c.reactionMs = null;
   c.reactions = {};
   c.early = {};
@@ -871,7 +877,7 @@ function hostAction(action, el) {
       state.phase = 'board'; state.message = ''; save(); break;
     case 'allow-buzz':
       state.current.buzzOpen = true;
-      state.current.buzzOpenAt = Date.now() + BUZZ_SYNC_MS;
+      state.current.buzzOpenAt = serverNow() + BUZZ_SYNC_MS;
       state.current.deadline = Date.now() + 20000;
       save(); break;
     case 'judge-correct': judge(true); break;
@@ -1606,13 +1612,13 @@ function renderPlayer() {
         status = 'Ты уже отвечал неверно. Этот вопрос — для остальных.';
         main = buzzButton(false, 'Мимо');
       } else if (c.buzzOpen && c.early?.[playerId] && c.buzzOpenAt
-          && Date.now() < c.buzzOpenAt + EARLY_BUZZ_LOCK_MS + 5000) {
+          && serverNow() < c.buzzOpenAt + EARLY_BUZZ_LOCK_MS + 5000) {
         const key = `${c.round}-${c.themeIdx}-${c.qIdx}-${c.buzzOpenAt}`;
         if (!localLock || localLock.key !== key) {
-          const now = Date.now();
-          localLock = { key, from: now, until: now + EARLY_BUZZ_LOCK_MS };
+          const now = serverNow();
+          localLock = { key, from: c.buzzOpenAt, until: c.buzzOpenAt + EARLY_BUZZ_LOCK_MS };
         }
-        if (Date.now() < localLock.until) {
+        if (serverNow() < localLock.until) {
           status = 'Фальстарт! Жди, пока кнопка зальётся зелёным…';
           main = `<div class="buzz-wrap"><button class="buzz locking" disabled
             data-lock-from="${localLock.from}" data-lock-until="${localLock.until}">
@@ -1623,7 +1629,7 @@ function renderPlayer() {
           status = `${esc(c.theme)} · ${c.price}. Жми, если знаешь!`;
           main = buzzButton(!buzzSent, buzzSent ? 'Нажато…' : 'ОТВЕЧАТЬ!', buzzSent ? '' : 'go');
         }
-      } else if (c.buzzOpen && c.buzzOpenAt && Date.now() < c.buzzOpenAt) {
+      } else if (c.buzzOpen && c.buzzOpenAt && serverNow() < c.buzzOpenAt) {
         status = `${esc(c.theme)} · ${c.price}. Приготовься…`;
         main = `<div class="buzz-wrap"><button class="buzz locking" disabled
           data-lock-from="${c.buzzOpenAt - BUZZ_SYNC_MS}" data-lock-until="${c.buzzOpenAt}">
@@ -1850,7 +1856,7 @@ function startLockTicker() {
   const fill = el.querySelector('.lock-fill');
   const label = el.querySelector('.lock-label');
   const tick = () => {
-    const now = Date.now();
+    const now = serverNow();
     const left = Math.max(0, until - now);
     const done = Math.min(1, Math.max(0, (now - from) / (until - from)));
     if (fill) fill.style.width = `${done * 100}%`;
