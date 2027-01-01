@@ -1,8 +1,8 @@
-import { firebaseConfig } from './firebase-config.js?v=0.6.7';
-import { demoPack } from './demo-pack.js?v=0.6.7';
-import { bundledPacks } from './packs.js?v=0.6.7';
+import { firebaseConfig } from './firebase-config.js?v=0.6.8';
+import { demoPack } from './demo-pack.js?v=0.6.8';
+import { bundledPacks } from './packs.js?v=0.6.8';
 
-const VERSION = '0.6.7';
+const VERSION = '0.6.8';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 2000; // штраф за фальстарт
 const BUZZ_SYNC_MS = 300; // синхронное открытие кнопок у всех игроков
