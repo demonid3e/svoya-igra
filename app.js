@@ -1,8 +1,8 @@
-import { firebaseConfig } from './firebase-config.js?v=0.6.8';
-import { demoPack } from './demo-pack.js?v=0.6.8';
-import { bundledPacks } from './packs.js?v=0.6.8';
+import { firebaseConfig } from './firebase-config.js?v=0.6.9';
+import { demoPack } from './demo-pack.js?v=0.6.9';
+import { bundledPacks } from './packs.js?v=0.6.9';
 
-const VERSION = '0.6.8';
+const VERSION = '0.6.9';
 const HOST_PASSWORD = 'admin';
 const EARLY_BUZZ_LOCK_MS = 2000; // штраф за фальстарт
 const BUZZ_SYNC_MS = 300; // синхронное открытие кнопок у всех игроков
@@ -464,6 +464,7 @@ function scoresHtml(highlightId) {
       ${mode === 'host' ? `<span class="score-btns">
         <button data-action="score" data-id="${p.id}" data-delta="-100" title="−100">−</button>
         <button data-action="score" data-id="${p.id}" data-delta="100" title="+100">+</button>
+        <button data-action="remove-player" data-id="${p.id}" title="Удалить игрока">✕</button>
       </span>` : ''}
     </div>`).join('');
 }
@@ -876,6 +877,20 @@ function hostAction(action, el) {
   const id = el.dataset.id;
   switch (action) {
     case 'cell': openCell(Number(el.dataset.t), Number(el.dataset.q)); break;
+    case 'remove-player': {
+      const pl = state.players[id];
+      if (!pl || !confirm(`Удалить игрока ${pl.name}? Он сможет зайти заново с нулём.`)) break;
+      logHistory(`Игрок удалён ведущим: ${pl.name} (было ${pl.score})`);
+      delete state.players[id];
+      if (state.chooserId === id) state.chooserId = null;
+      const c = state.current;
+      if (c && (c.buzzedBy === id || c.assignedTo === id)) {
+        c.buzzedBy = null; c.assignedTo = null; c.buzzOpen = false;
+        state.phase = 'question';
+        state.message = 'Игрок удалён, вопрос открыт заново';
+      }
+      save(); break;
+    }
     case 'set-chooser':
       state.chooserId = id;
       state.message = `Выбирает вопрос: ${playerName(id)}`;
@@ -1536,7 +1551,11 @@ async function startPlayer(code, name, icon) {
 async function playerAction(action, el) {
   try {
     await ensureTransport();
-    if (action === 'buzz') {
+    if (action === 'rejoin') {
+      await transport.sendAction(roomCode, { type: 'join', playerId,
+        name: localStorage.getItem('si_player_name') || 'Игрок',
+        icon: localStorage.getItem('si_player_icon') || '🐸' });
+    } else if (action === 'buzz') {
       if (buzzSent) return;
       buzzSent = true;
       navigator.vibrate?.(40);
@@ -1607,7 +1626,9 @@ function renderPlayer() {
   if (!me) {
     appEl.innerHTML = `<div class="home">
       <h1>Своя игра</h1>
-      <p class="sub">Комната ${esc(roomCode)} найдена, ждём подтверждения входа…</p>
+      <p class="sub">Комната ${esc(roomCode)} найдена, ждём подтверждения входа…<br>
+      Если ведущий удалил тебя из игры, нажми кнопку ниже.</p>
+      <button class="primary" data-action="rejoin">Войти заново</button>
     </div>`;
     return;
   }
